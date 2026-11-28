@@ -1,0 +1,26 @@
+id: default
+name: Default Organization
+description: Starter profile. Copy this file, rename it and edit it to match your company.
+default_stack: standard
+default_guardrails: default-secure
+default_autonomy: L2
+approval_chain:
+  analyze: { role: architect, required_at: [L1, L2] }
+  gap_plan: { role: architect, required_at: [L1, L2] }
+  release: { role: release-manager, required_at: [L1, L2] }
+  feature_merge: { role: tech-lead, required_at: [L1, L2] }
+  bug_merge: { role: none, rule: "auto-merge when the full test suite passes" }
+standards:
+  security: OWASP ASVS L1
+  test_coverage_min: 80
+  accessibility: WCAG 2.1 AA
+  design_system: "Tokens generated in W2; brand colours from intake"
+delivery:
+  branching: "trunk-based; change/<id>-<slug> branches"
+  commit_style: conventional-commits
+models:
+  allowed_harnesses: [simulated, claude_code, codex, generic]
+  tiers: { frontier: architecture and threat model, standard: build, cheap: docs and summaries }
+budgets:
+  per_project_usd: 300
+  per_change_usd: 50

@@ -1,0 +1,55 @@
+name: specloom
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: specloom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-specloom-local}
+      POSTGRES_DB: specloom
+    volumes:
+      - specloom-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U specloom"]
+      interval: 5s
+      retries: 10
+    # Not published to the host: only the API can reach the database.
+
+  api:
+    build:
+      context: ./apps/api
+      args:
+        INSTALL_HARNESS_CLIS: ${INSTALL_HARNESS_CLIS:-true}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://specloom:${POSTGRES_PASSWORD:-specloom-local}@db:5432/specloom
+      SPECLOOM_FRAMEWORK_ROOT: /app
+      SPECLOOM_PACKS_DIR: /packs
+      SPECLOOM_WORKSPACE: /workspace
+      SPECLOOM_SOURCES: /sources
+      SPECLOOM_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    volumes:
+      - ./packs:/packs:ro
+      - ${SPECLOOM_WORKSPACE_HOST:-../SpecLoomProjects}:/workspace
+      - ${SPECLOOM_SOURCES_HOST:-../SpecLoomSources}:/sources:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: ${SPECLOOM_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  specloom-db:

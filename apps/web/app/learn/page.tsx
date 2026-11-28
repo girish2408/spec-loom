@@ -1,0 +1,351 @@
+"use client";
+
+import Link from "next/link";
+
+const SECTIONS = [
+  ["what", "What SpecLoom does"],
+  ["first-run", "Your first run (5 minutes)"],
+  ["doors", "Choosing a door"],
+  ["board", "Reading the live board"],
+  ["approvals", "Approvals and autonomy"],
+  ["outputs", "Where your product goes"],
+  ["harness", "Choosing an AI harness"],
+  ["company", "Making it follow your company's rules"],
+  ["glossary", "Glossary"],
+  ["faq", "FAQ & troubleshooting"],
+] as const;
+
+const GLOSSARY: [string, string][] = [
+  ["Spec", "The written description of the product in docs/spec/: PRD, architecture, contracts, threat model. The source of truth."],
+  ["Door", "How work enters SpecLoom: New idea, Change request, or Adopt existing app."],
+  ["Wave", "A column of work. Everything in a wave can run at the same time; the next wave waits for its gate."],
+  ["Lane", "A row of work for one part of the product: backend, web, mobile, infra, docs."],
+  ["Task", "One unit of work done by an AI agent, e.g. “Build web: Book slot, Cancel slot”."],
+  ["Gate", "An automated check that must pass before work continues: tests, security scan, contract freeze."],
+  ["Approval", "A gate that needs a person. Who approves what is set in the Org Profile."],
+  ["Contract", "A frozen interface (API, data schema, design tokens). Lanes build against it, so they can work in parallel."],
+  ["Harness", "The AI coding agent that does a task: Simulated, Claude Code, Codex, or a generic model."],
+  ["Org Profile", "Your company's rulebook: approval chain, standards, default stack, budgets, allowed harnesses."],
+  ["Guardrail pack", "Infra and security rules (clouds, regions, secrets, policies) that agents read and gates enforce."],
+  ["Stack pack", "Your company standard technology stack and folder layout per lane."],
+  ["Autonomy level", "L1 approve every wave · L2 approve spec and release · L3 no approvals inside budget."],
+];
+
+function go(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+export default function Learn() {
+  return (
+    <div>
+      <div className="page-head">
+        <div>
+          <h1>Learn SpecLoom</h1>
+          <p>Everything a first-time user needs. Read top to bottom once (about 5 minutes), then keep it as a reference.</p>
+        </div>
+        <Link className="btn btn-primary btn-lg" href="/new">
+          Start a project →
+        </Link>
+      </div>
+
+      <div className="learn">
+        <aside className="toc" aria-label="On this page">
+          {SECTIONS.map(([id, label]) => (
+            <button key={id} onClick={() => go(id)}>
+              {label}
+            </button>
+          ))}
+        </aside>
+
+        <div className="stack">
+          <section id="what" className="card">
+            <h2>What SpecLoom does</h2>
+            <p>
+              SpecLoom is like a delivery team that never sleeps. You describe what you need; a team of AI agents writes
+              the specification, agrees the contracts, builds every part of the product in parallel and checks it against
+              your company&apos;s rules. You stay in control through approvals.
+            </p>
+            <div className="alert alert-info">
+              <b>Simple picture:</b> a restaurant kitchen. The waiter takes your order and asks “spicy or mild?”
+              (Clarify). The head chef writes the recipe (Spec). Six cooks then work at the same time — rice, curry,
+              bread (Lanes) — because the recipe already fixed plate size and timing (Contracts). The inspector checks
+              every dish before it leaves (Gates).
+            </div>
+          </section>
+
+          <section id="first-run" className="card">
+            <h2>Your first run (5 minutes)</h2>
+            <ol className="stack" style={{ paddingLeft: "1.2rem" }}>
+              <li>
+                Go to <Link href="/new">Start a project</Link> and choose <b>New idea</b>.
+              </li>
+              <li>
+                Type a name (e.g. <i>ClinicQ</i>) and a description of at least one sentence, e.g. “Clinic booking app
+                where patients book slots on web or phone and get WhatsApp reminders.”
+              </li>
+              <li>Pick platforms (Web, iOS, Android). Optionally list features, one per line — each becomes parallel work.</li>
+              <li>
+                Keep <b>Harness = Simulated</b>. It runs the whole workflow with placeholder content and costs nothing.
+              </li>
+              <li>
+                On the <b>Review</b> step, read the questions SpecLoom has. Anything you leave unanswered uses the shown
+                default and is logged as an assumption.
+              </li>
+              <li>
+                Click <b>Launch</b>. You land on the live board. Click <b>Start run</b>.
+              </li>
+              <li>
+                When the board shows <span className="badge waiting">waiting</span>, open the <b>Approvals</b> panel and
+                approve. This happens twice at the default autonomy (spec and release).
+              </li>
+              <li>
+                When the run shows <span className="badge passed">passed</span>, open <b>Spec files</b> to read what was
+                produced, or open the product folder on your machine.
+              </li>
+            </ol>
+          </section>
+
+          <section id="doors" className="card">
+            <h2>Choosing a door</h2>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Door</th>
+                  <th>Use it when</th>
+                  <th>You provide</th>
+                  <th>What happens</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>💡 New idea</td>
+                  <td>Nothing exists yet</td>
+                  <td>Name, description, platforms, optional features</td>
+                  <td>Full pipeline W0–W6 into a brand-new folder</td>
+                </tr>
+                <tr>
+                  <td>🛠 Change request</td>
+                  <td>A SpecLoom-built product needs a fix or a new feature</td>
+                  <td>Pick the product, bug or feature, describe it</td>
+                  <td>
+                    New branch → failing test first → spec delta → only affected lanes rebuilt → full test suite. Bugs
+                    auto-merge when all tests pass; features need the approver from the Org Profile.
+                  </td>
+                </tr>
+                <tr>
+                  <td>🏢 Adopt existing app</td>
+                  <td>You have an app built elsewhere (even vibe-coded) that must meet company standards</td>
+                  <td>A folder from your sources folder, or a Git URL</td>
+                  <td>
+                    Assess → reverse-spec → characterization tests → migration plan (you approve) → migrate to the
+                    company standard stack in a <b>new folder</b> → compliance score. The original is never modified.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="muted small" style={{ marginTop: "0.75rem" }}>
+              An app not built by SpecLoom goes through <b>Adopt</b> once. After that, every change uses <b>Change
+              request</b>.
+            </p>
+          </section>
+
+          <section id="board" className="card">
+            <h2>Reading the live board</h2>
+            <p>The board shows the plan as columns (waves). Cards move through these states:</p>
+            <div className="row" style={{ marginBottom: "0.75rem" }}>
+              <span className="badge">pending — waiting for earlier work</span>
+              <span className="badge running">
+                <span className="dot" />
+                running — an agent is working
+              </span>
+              <span className="badge waiting">waiting — needs your approval</span>
+              <span className="badge passed">passed</span>
+              <span className="badge failed">failed — retried once, then stops</span>
+              <span className="badge">skipped — an earlier task failed</span>
+            </div>
+            <ul>
+              <li>Click any card to see its role, the files it owns, attempts, cost and its result summary.</li>
+              <li>The log on the right streams every step live. Filter it by clicking a card.</li>
+              <li>
+                <b>Pause</b> lets running tasks finish and starts no new ones. <b>Resume</b> re-runs anything that did
+                not pass. <b>Cancel</b> stops immediately.
+              </li>
+              <li>The cost meter shows spend against the budget. SpecLoom refuses to start a task that would exceed it.</li>
+            </ul>
+          </section>
+
+          <section id="approvals" className="card">
+            <h2>Approvals and autonomy</h2>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Level</th>
+                  <th>You approve</th>
+                  <th>Good for</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>L1</td>
+                  <td>Every wave (spec, contracts, build, release)</td>
+                  <td>First projects, regulated work</td>
+                </tr>
+                <tr>
+                  <td>L2 (default)</td>
+                  <td>The spec and the release</td>
+                  <td>Most projects</td>
+                </tr>
+                <tr>
+                  <td>L3</td>
+                  <td>Nothing — failures still stop the run</td>
+                  <td>Demos, small changes, trusted pipelines</td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="muted small" style={{ marginTop: "0.75rem" }}>
+              Rejecting an approval fails that gate. Add a comment explaining why, fix the spec, then press Resume.
+            </p>
+          </section>
+
+          <section id="outputs" className="card">
+            <h2>Where your product goes</h2>
+            <p>
+              Every product is created in its own folder in the <b>workspace</b> (shown on the{" "}
+              <Link href="/settings">Settings</Link> page), as its own Git repository. It contains <b>no SpecLoom code</b> —
+              only your product, its tests, CI, infrastructure files and its specification in <code>docs/spec/</code>.
+              You can push it to your own GitHub or GitLab and run it without SpecLoom.
+            </p>
+            <pre>{`SpecLoomProjects/
+  clinicq/                 ← a New idea product (its own git repo)
+    docs/spec/             ← PRD, architecture, contracts, threat model, VERSION
+    services/api/  apps/web/  apps/mobile/  infra/
+  vibe-app-adopted/        ← an Adopted app, migrated to the company stack`}</pre>
+          </section>
+
+          <section id="harness" className="card">
+            <h2>Choosing an AI harness</h2>
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Harness</th>
+                  <th>When to use</th>
+                  <th>Setup (one time, by an admin)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Simulated</td>
+                  <td>Learning, demos, checking the workflow</td>
+                  <td>None</td>
+                </tr>
+                <tr>
+                  <td>Claude Code</td>
+                  <td>Production work; strongest at large multi-file changes</td>
+                  <td>
+                    <code>ANTHROPIC_API_KEY</code> in <code>.env</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Codex</td>
+                  <td>Production work with OpenAI models</td>
+                  <td>
+                    <code>OPENAI_API_KEY</code> in <code>.env</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Generic</td>
+                  <td>Azure OpenAI, Ollama, Phi or any OpenAI-compatible endpoint</td>
+                  <td>
+                    <code>GENERIC_BASE_URL</code>, <code>GENERIC_MODEL</code>, <code>GENERIC_API_KEY</code>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="muted small" style={{ marginTop: "0.75rem" }}>
+              Keys are never typed into the portal or stored in the database. The <Link href="/settings">Settings</Link>{" "}
+              page shows which harnesses are ready.
+            </p>
+          </section>
+
+          <section id="company" className="card">
+            <h2>Making it follow your company&apos;s rules</h2>
+            <p>Three kinds of files in the <code>packs/</code> folder define how your company works:</p>
+            <ul>
+              <li>
+                <b>Org Profile</b> (<code>packs/org-profiles/</code>) — approval chain, standards, default stack and
+                guardrails, budgets, allowed harnesses.
+              </li>
+              <li>
+                <b>Guardrail packs</b> (<code>packs/guardrails/</code>) — allowed clouds and regions, security standard,
+                secrets policy, policy rules that gates enforce, and steering text that every agent reads.
+              </li>
+              <li>
+                <b>Stack packs</b> (<code>packs/stacks/</code>) — the company standard stack, folder layout and the test
+                command per lane.
+              </li>
+            </ul>
+            <p>
+              Copy the default files, rename them and edit them. They appear in the portal automatically. Projects can
+              tighten rules, never loosen them: the lowest budget among intake, Org Profile and guardrail pack wins.
+            </p>
+          </section>
+
+          <section id="glossary" className="card">
+            <h2>Glossary</h2>
+            <table className="tbl">
+              <tbody>
+                {GLOSSARY.map(([term, def]) => (
+                  <tr key={term}>
+                    <td className="term" style={{ width: 170 }}>
+                      {term}
+                    </td>
+                    <td>{def}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          <section id="faq" className="card">
+            <h2>FAQ & troubleshooting</h2>
+            <div className="stack">
+              <div>
+                <b>“Cannot reach the SpecLoom API”</b>
+                <p className="muted">The API container is not running. Ask your admin to run <code>docker compose up</code>.</p>
+              </div>
+              <div>
+                <b>A harness shows “not ready”</b>
+                <p className="muted">Its API key is missing in <code>.env</code>. Restart SpecLoom after adding it.</p>
+              </div>
+              <div>
+                <b>A task failed</b>
+                <p className="muted">
+                  Click the red card to read why. SpecLoom already retried once. Fix the cause (e.g. clarify the spec),
+                  then press <b>Resume</b> — passed work is kept.
+                </p>
+              </div>
+              <div>
+                <b>Why are tests “skipped” in a simulated run?</b>
+                <p className="muted">
+                  Simulated runs produce placeholder documents, not runnable code, so the test gate reports “skipped
+                  (simulated)”. With a real harness the gate runs your stack&apos;s test commands and fails closed.
+                </p>
+              </div>
+              <div>
+                <b>My existing app folder is not in the list</b>
+                <p className="muted">
+                  Folders must be inside the sources folder configured as <code>SPECLOOM_SOURCES_HOST</code>. Or use a
+                  Git URL instead.
+                </p>
+              </div>
+              <div>
+                <b>The computer restarted in the middle of a run</b>
+                <p className="muted">The run shows <span className="badge interrupted">interrupted</span>. Press Resume.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
