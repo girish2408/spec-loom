@@ -24,6 +24,12 @@ def _concrete_path(glob: str, task: TaskEnvelope) -> str | None:
         return None
     if base.startswith("docs/spec/adr"):
         return f"{base}/0001-architecture-style.md"
+    if base == "deploy" or base.startswith("deploy/"):
+        return f"{base}/outputs.json"
+    if base.endswith("reviews"):
+        return f"{base}/review.md"
+    if base.startswith("tests/perf"):
+        return f"{base}/README.md"
     if base.startswith("tests"):
         return f"{base}/test_{task.node_key.replace('.', '_')}.md"
     if base in ("infra", ".github"):
@@ -33,6 +39,17 @@ def _concrete_path(glob: str, task: TaskEnvelope) -> str | None:
 
 def _content(path: str, task: TaskEnvelope) -> str:
     product = task.product
+    if path.endswith("guardrails.yaml"):
+        return ("# simulated: normalized from your guidelines\nallowed_regions: [" + (product.get("region") or "uaenorth")
+                + "]\nallowed_services: [container-apps, postgres-flexible, key-vault]\nforbidden_services: "
+                "[public-ip-on-vm]\nrequired_tags: [owner, env]\nsecurity_controls: [secrets-in-vault, tls-1.2]\n")
+    if path.startswith("deploy/") and path.endswith("outputs.json"):
+        slug = str(product.get("name", "app")).lower().replace(" ", "-")
+        target = product.get("deploy_target", "local")
+        env = path.split("/")[1] if path.count("/") == 2 else "default"
+        base = "http://localhost:8080" if target == "local" else f"https://{slug}-{env}.{target}.example.invalid"
+        return json.dumps({"simulated": True, "release": "v1.0.0", "web_url": base, "api_url": base + "/api/health",
+                           "resources": [f"{slug}-web", f"{slug}-api", f"{slug}-db"]}, indent=2) + "\n"
     features = task.params.get("features") or product.get("features") or ["Core flow"]
     if path.endswith(".json"):
         return json.dumps(
@@ -58,10 +75,27 @@ def _content(path: str, task: TaskEnvelope) -> str:
             "  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n"
         )
     feature_lines = "\n".join(f"- F{i:02d} {f}" for i, f in enumerate(features, start=1))
+    headings = (task.params.get("sections") or {}).get(path, [])
+    filler = ("This section is placeholder text written by the simulated harness so that the workflow, the "
+              "acceptance checks and the gates can be demonstrated end to end without calling a model. A real "
+              "harness replaces it with content derived from the intake, the guidelines and the earlier specs, "
+              "covering scope, decisions, risks and open questions for this product.")
+    section_text = "".join(f"\n{h}\n{filler}\n" for h in headings if not h.lower().startswith("## user stories")
+                           and not h.lower().startswith("## features"))
+    if path.endswith("prd.md"):
+        feats = "\n".join(f"### F{i:02d}: {f}\n{filler}\n" for i, f in enumerate(features, start=1))
+        stories = "\n".join(
+            f"### US-{i:02d} (F{i:02d}) As a user I can {f.lower()}\nAcceptance criteria: Given a signed-in user, "
+            f"when they {f.lower()}, then the result is saved and confirmed.\n" for i, f in enumerate(features, start=1))
+        section_text = f"\n## Features\n{feats}\n## User stories\n{stories}" + section_text
+    if path.startswith("tests/e2e/"):
+        section_text += "\nCovers: " + ", ".join(f"US-{i:02d}" for i in range(1, len(features) + 1)) + "\n"
+    if "/reviews/" in path:
+        section_text += "\nNo blocking findings (simulated).\n\nVerdict: APPROVED\n"
     return (
         f"# {task.title}\n\n{BANNER}\n"
         f"**Product:** {product.get('name')}  \n**Role:** {task.role}  \n**Task:** `{task.node_key}`\n\n"
-        f"## Scope\n{feature_lines}\n\n## What a real harness would deliver\n{task.instructions}\n"
+        f"## Scope\n{feature_lines}\n{section_text}\n## What a real harness would deliver\n{task.instructions}\n"
     )
 
 

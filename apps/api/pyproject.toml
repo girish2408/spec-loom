@@ -1,6 +1,6 @@
 [project]
 name = "specloom-api"
-version = "0.1.0"
+version = "0.3.0"
 description = "SpecLoom API: intake, graph compiler, parallel runner and harness adapters"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.2", "pytest-asyncio>=0.23", "ruff>=0.5"]
+otel = ["opentelemetry-sdk>=1.27", "opentelemetry-exporter-otlp>=1.27", "opentelemetry-instrumentation-fastapi>=0.48b0"]
 
 [build-system]
 requires = ["setuptools>=69"]
@@ -38,3 +39,4 @@ ignore = ["S101", "S603", "S607", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S"]
+"specloom/sandbox.py" = ["S108"]  # /tmp here is a tmpfs inside the sandbox container

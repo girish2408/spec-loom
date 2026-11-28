@@ -12,7 +12,7 @@
 | 7 | Workspace | Product folder + Git repo outside framework; branches for changes | `specloom/workspace.py` |
 | 8 | Governance | Guardrail packs, Org Profile, budget governor, gates | `packs/`, `specloom/packs.py` |
 
-The runner executes inside the API process in v0.1. It is written against a `RunStore` and `HarnessAdapter`
+Since v0.3 the runner executes in a separate worker process (see enterprise.md §1, §3); for development it can be embedded in the API. It is written against a `RunStore` and `HarnessAdapter`
 boundary so it can move to a separate worker (and later a cloud worker) without changing the API contract.
 
 ## 2. Data model
@@ -46,9 +46,17 @@ Handlers:
 | `approval` | Create an Approval; pause until a human decides (skipped at L3, and at L2 unless it is a key gate) |
 
 Per-door graphs:
-- **new**: W0 clarify → W1 {prd, ux, architecture, threat model, infra plan} → approval analyze → W2 {api contract,
-  data schema, design tokens, iac skeleton} → gate contract freeze → W3 build per lane × feature → W4 {e2e, perf,
-  security, accessibility} → approval release → W5 deploy (local compose) → W6 converge.
+- **new** — the 19-task spine (T01–T19); build tasks fan out per lane × feature group:
+
+  | Wave | Tasks (parallel where no arrow) | Gate after |
+  |---|---|---|
+  | W0 | T01 clarify | — |
+  | W1 | T02 BRD → {T03 stories → T04 UX, T05 architecture, T06 threat model, T07 infra plan} | spec consistency + approval |
+  | W2 | T08 API · T09 data · T10 tokens · T11 IaC/CI | contract freeze |
+  | W3 | T12 backend · T13 web · T14 mobile (per feature group) → T15 code review | review verdicts |
+  | W4 | T16 e2e | full test suite · security scan · release approval |
+  | W5 | T17 deploy → T18 smoke/scalability/latency (k6) | smoke · performance thresholds |
+  | W6 | T19 traceability + release notes | finalize v1.0.0 |
 - **change**: W0 reproduce (failing test) → W1 spec delta + impact map → W3 fix per affected lane → W4 full suite
   → gate merge (auto for bugs when suite passes) → W6 spec version bump.
 - **adopt**: W0 assess {stack scan, security scan, coverage} → W1 reverse-spec {spec, api, schema, ui inventory}
@@ -62,6 +70,26 @@ Per-door graphs:
 4. Before each agent node the budget governor checks `spent + estimate <= budget`; otherwise the run fails with
    `budget_exceeded`.
 5. On API restart, runs left `running` become `interrupted`; **Resume** re-queues every node not `passed`.
+6. **Converge loop.** A gate may declare `fix_targets` (the agent tasks that can fix what it checks) and
+   `max_loops` (default 3). When such a gate fails and loops remain, the runner: attaches the failure as
+   `feedback` to each fix target, resets the targets and everything downstream of them (including the gate) to
+   `pending`, withdraws any approvals in that range so humans re-approve the new output, and continues. Results of
+   tasks that were reset while still running are discarded. When no loops remain, the gate fails and the run fails.
+
+   | Gate | Fix targets |
+   |---|---|
+   | Spec consistency | Wave 1 spec tasks |
+   | Test suite | Build tasks (+ e2e task) |
+   | Security / policy scan | Build tasks |
+   | Smoke test | Deploy task |
+   | Code review verdicts | Build tasks |
+   | Performance thresholds | Performance task |
+7. **Task loop.** Every agent task runs do → check → fix up to `SPECLOOM_TASK_LOOPS` (default 3) times before it
+   may pass. Checks: every literal owned path exists and is non-empty; owned globs produced at least one file;
+   required headings (`params.sections`) are present; for code lanes with a real harness, the lane's lint and test
+   commands pass. Failures are sent back to the same agent as feedback. On success the task's owned paths are
+   committed; uncommitted changes no running task owns are reverted (Article IV). A task still failing after its
+   last loop fails the run (subject to the gate fix loops upstream).
 
 ## 5. Harness Adapter interface
 ```python

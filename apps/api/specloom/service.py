@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 
-from . import packs, workspace
+from . import audit, packs, workspace
 from .config import get_settings
 from .db import session_scope
 from .graph import compile_graph, to_dot
@@ -21,20 +22,39 @@ class ServiceError(ValueError):
     pass
 
 
-def create_project(intake: Intake) -> dict[str, Any]:
+def capabilities() -> dict:
+    import os
+
+    from .worker import capabilities as worker_caps
+
+    return worker_caps(os.environ.get("SPECLOOM_EMBEDDED_WORKER", "1") == "1")
+
+
+def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]:
     try:
         stack = packs.get_stack(intake.stack)
         guardrails = packs.get_guardrails(intake.guardrails)
         org = packs.get_org_profile(intake.org_profile)
-        harness = get_harness(intake.harness)
+        get_harness(intake.harness)
+        cloud = packs.get_cloud(intake.deploy_target)
     except (packs.PackError, KeyError) as exc:
         raise ServiceError(str(exc)) from exc
+    caps = capabilities()
+    if not caps.get("worker_online"):
+        raise ServiceError("No SpecLoom worker is online to run this project. Ask your admin to start the worker.")
+    harness_state = next((h for h in caps.get("harnesses", []) if h["id"] == intake.harness), None)
+    if harness_state is None or not harness_state["available"]:
+        note = harness_state["note"] if harness_state else "unknown harness"
+        raise ServiceError(f"Harness '{intake.harness}' is not ready: {note}")
+    if intake.harness != "simulated":
+        readiness = next((c for c in caps.get("clouds", []) if c["id"] == cloud["id"]), None)
+        if readiness is None or not readiness["ready"]:
+            note = readiness["note"] if readiness else "unknown target"
+            raise ServiceError(f"{cloud['name']} is not ready for deployment. {note}. "
+                               "Fix this first, or deploy to 'This computer' to try the product locally.")
     allowed = org.get("models", {}).get("allowed_harnesses")
     if allowed and intake.harness not in allowed:
         raise ServiceError(f"Harness '{intake.harness}' is not allowed by Org Profile '{org['id']}'")
-    ok, note = harness.available()
-    if not ok:
-        raise ServiceError(f"Harness '{intake.harness}' is not ready: {note}")
     org_budget = org.get("budgets", {}).get("per_change_usd" if intake.door == "change" else "per_project_usd")
     pack_budget = guardrails.get("cost", {}).get("project_budget_usd")
     caps = [b for b in (org_budget, pack_budget) if b]
@@ -64,7 +84,7 @@ def create_project(intake: Intake) -> dict[str, Any]:
         raise ServiceError(str(exc)) from exc
 
     change_id = branch.split("/")[-1][:14] if branch else "c1"
-    nodes = compile_graph(intake, stack, org, change_id=change_id)
+    nodes = compile_graph(intake, stack, org, change_id=change_id, guardrails=guardrails, cloud=cloud)
     dot = to_dot(nodes, intake.name, budget)
     intake_data = {**intake.model_dump(), **extra}
 
@@ -79,6 +99,7 @@ def create_project(intake: Intake) -> dict[str, Any]:
         run = Run(
             project_id=project.id, harness=intake.harness, autonomy=intake.autonomy, budget_usd=budget,
             max_parallel=intake.max_parallel or get_settings().max_parallel, branch=branch, dot=dot,
+            work_ref=branch or "main", kind="delivery", created_by=actor,
         )
         s.add(run)
         s.flush()
@@ -92,6 +113,9 @@ def create_project(intake: Intake) -> dict[str, Any]:
             ))
         project_id, run_id = project.id, run.id
     emit_event(run_id, f"Project created at {product_dir} with {len(nodes)} tasks. Budget ${budget:.2f}.")
+    audit.record(actor, "project.create", f"run:{run_id}",
+                 {"project": intake.name, "door": intake.door, "target": intake.deploy_target,
+                  "harness": intake.harness, "autonomy": intake.autonomy, "guidelines": bool(intake.guidelines_text)})
     if branch:
         emit_event(run_id, f"Working on branch {branch}")
     return {"project_id": project_id, "run_id": run_id, "workspace_path": str(product_dir), "tasks": len(nodes)}
@@ -107,7 +131,11 @@ def project_dict(p: Project) -> dict[str, Any]:
 
 
 def run_dict(r: Run, include_dot: bool = False) -> dict[str, Any]:
+    from .worker import is_active
+
     data = {
+        "kind": r.kind or "delivery", "cost_estimated": bool(r.cost_estimated), "created_by": r.created_by,
+        "active": is_active(r),
         "id": r.id, "project_id": r.project_id, "status": r.status, "harness": r.harness, "autonomy": r.autonomy,
         "budget_usd": r.budget_usd, "spent_usd": round(r.spent_usd, 4), "max_parallel": r.max_parallel,
         "branch": r.branch, "error": r.error, "created_at": r.created_at.isoformat(),
@@ -125,6 +153,9 @@ def node_dict(n: Node) -> dict[str, Any]:
         "tier": n.tier, "check": n.check, "approver": n.approver, "required": n.required,
         "depends_on": n.depends_on, "owns": n.owns, "status": n.status, "attempts": n.attempts,
         "cost_usd": round(n.cost_usd, 4), "summary": n.summary,
+        "task_no": (n.params or {}).get("task_no"),
+        "task_loops": (n.params or {}).get("task_loops_used", 0),
+        "gate_loops": (n.params or {}).get("loops_used", 0),
         "started_at": n.started_at.isoformat() if n.started_at else None,
         "finished_at": n.finished_at.isoformat() if n.finished_at else None,
     }
@@ -144,7 +175,53 @@ def get_run_detail(run_id: int) -> dict[str, Any] | None:
             "nodes": [node_dict(n) for n in nodes],
             "approvals": [
                 {"id": a.id, "node_key": a.node_key, "title": a.title, "approver_role": a.approver_role,
-                 "status": a.status, "comment": a.comment, "created_at": a.created_at.isoformat()}
+                 "status": a.status, "comment": a.comment, "created_at": a.created_at.isoformat(),
+                 "round": a.round or 1, "decided_by": a.decided_by, "evidence": a.evidence or {}}
                 for a in approvals
             ],
         }
+
+
+def create_ops_run(run_id: int, op: str, environment: str, tag: str | None, actor: str) -> dict[str, Any]:
+    """Rollback or destroy an environment of a delivered product (enterprise.md §5)."""
+    from .graph.compiler import compile_ops, environments
+
+    with session_scope() as s:
+        source = s.get(Run, run_id)
+        if source is None:
+            raise ServiceError("Run not found")
+        project = s.get(Project, source.project_id)
+        assert project is not None
+        intake = dict(project.intake or {})
+        harness_id, budget = source.harness, source.budget_usd
+    cloud = packs.get_cloud(intake.get("deploy_target", "local"))
+    org = packs.get_org_profile(project.org_profile)
+    if environment not in environments(org, cloud):
+        raise ServiceError(f"Unknown environment '{environment}' (have: {', '.join(environments(org, cloud))})")
+    if op == "rollback":
+        tags = workspace.git(Path(project.workspace_path), "tag", "--list", "v*", check=False).stdout.split()
+        if tag not in tags:
+            raise ServiceError(f"Release tag '{tag}' not found (have: {', '.join(tags) or 'none'})")
+    readiness = next((c for c in capabilities().get("clouds", []) if c["id"] == cloud["id"]), None)
+    if harness_id != "simulated" and not (readiness and readiness["ready"]):
+        raise ServiceError(f"{cloud['name']} is not ready: {readiness['note'] if readiness else 'worker offline'}")
+    try:
+        nodes = compile_ops(op, environment, cloud, project.slug, packs.get_stack(project.stack), tag)
+    except ValueError as exc:
+        raise ServiceError(str(exc)) from exc
+    with session_scope() as s:
+        run = Run(project_id=project.id, harness=harness_id, autonomy="L3", budget_usd=min(budget, 50.0),
+                  max_parallel=1, dot=to_dot(nodes, f"{op} {environment}", min(budget, 50.0)), work_ref="main",
+                  kind="ops", created_by=actor)
+        s.add(run)
+        s.flush()
+        for spec in nodes:
+            s.add(Node(run_id=run.id, key=spec.key, title=spec.title, wave=spec.wave, lane=spec.lane, role=spec.role,
+                       handler=spec.handler, tier=spec.tier, check=spec.check, approver=spec.approver,
+                       required=spec.required, depends_on=spec.depends_on, owns=spec.owns,
+                       instructions=spec.instructions, params=spec.params,
+                       max_attempts=1 if spec.handler != "agent" else 2))
+        new_id = run.id
+    emit_event(new_id, f"Ops run: {op} {environment}{' to ' + tag if tag else ''} (requested by {actor})")
+    audit.record(actor, f"ops.{op}", f"run:{new_id}", {"environment": environment, "tag": tag, "from_run": run_id})
+    return {"run_id": new_id}

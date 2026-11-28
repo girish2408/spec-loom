@@ -1,0 +1,21 @@
+# 20 reference ideas covering common enterprise shapes. Each runs end to end through SpecLoom.
+- {name: ClinicQ, platforms: [web, ios, android], description: "Patients book clinic slots on web or phone and get WhatsApp reminders; admins manage doctors and schedules.", features: [Book slot, Cancel or reschedule, Reminders, Admin schedules]}
+- {name: Expense Desk, platforms: [web, api], description: "Employees submit expense claims with receipt photos; managers approve; finance exports monthly reports.", features: [Submit claim, Approve claim, Export report]}
+- {name: Fleet Tracker, platforms: [web, android], description: "Dispatchers see delivery vans on a map and drivers update stop status from an Android app.", features: [Live map, Stop updates, Daily summary]}
+- {name: Visitor Pass, platforms: [web, ios], description: "Reception registers visitors, hosts get notified, visitors receive a QR pass on their phone.", features: [Register visitor, Notify host, QR pass]}
+- {name: Asset Register, platforms: [web, api], description: "IT keeps an inventory of laptops and phones, assigns them to staff and tracks returns.", features: [Add asset, Assign asset, Return asset, Audit list]}
+- {name: Leave Planner, platforms: [web], description: "Staff request annual leave, see team calendars and managers approve or decline.", features: [Request leave, Team calendar, Approve leave]}
+- {name: Store Orders, platforms: [web, ios, android], description: "A neighbourhood shop takes orders from customers' phones and confirms delivery slots.", features: [Browse catalogue, Place order, Delivery slot, Order status]}
+- {name: Lab Results, platforms: [web, api], description: "Clinics upload lab results; patients view them securely; doctors add notes.", features: [Upload results, Patient view, Doctor notes]}
+- {name: Event Check-in, platforms: [web, android], description: "Organisers create events, attendees register and staff scan tickets at the door.", features: [Create event, Register, Scan ticket]}
+- {name: Policy Library, platforms: [web], description: "Compliance publishes policies, employees acknowledge them and HR sees acknowledgement rates.", features: [Publish policy, Acknowledge, Compliance dashboard]}
+- {name: Maintenance Tickets, platforms: [web, ios], description: "Tenants report building issues with photos; facilities assign technicians and close tickets.", features: [Report issue, Assign technician, Close ticket]}
+- {name: Course Portal, platforms: [web], description: "Trainers publish short courses, learners take quizzes and certificates are issued.", features: [Publish course, Take quiz, Issue certificate]}
+- {name: Invoice Tracker, platforms: [web, api], description: "Suppliers submit invoices, accounts payable matches them to purchase orders and schedules payment.", features: [Submit invoice, Match PO, Schedule payment]}
+- {name: Shift Swap, platforms: [ios, android], description: "Hourly workers offer and accept shift swaps with manager approval.", features: [Offer shift, Accept swap, Manager approval]}
+- {name: Feedback Box, platforms: [web], description: "Customers leave feedback; support triages it and replies by email.", features: [Leave feedback, Triage, Reply]}
+- {name: Parking Permits, platforms: [web, android], description: "Residents apply for parking permits; wardens verify plates in the street.", features: [Apply permit, Verify plate, Renew permit]}
+- {name: Recipe Costing, platforms: [web], description: "Restaurant chefs build recipes from ingredients and see cost per plate as prices change.", features: [Ingredients, Build recipe, Cost per plate]}
+- {name: Volunteer Hub, platforms: [web, ios], description: "Charities post volunteering shifts; volunteers sign up and log hours.", features: [Post shift, Sign up, Log hours]}
+- {name: Warranty Claims, platforms: [web, api], description: "Customers register products and file warranty claims; service centres process them.", features: [Register product, File claim, Process claim]}
+- {name: Board Packs, platforms: [web], description: "Company secretaries assemble board meeting packs; directors read and comment securely.", features: [Assemble pack, Read pack, Comment]}

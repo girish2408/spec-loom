@@ -52,10 +52,12 @@ CONSTITUTION_BRIEF = """\
 - Every behaviour you add has tests. Never weaken or delete existing tests.
 - Never write secrets. Use environment variables and update .env.example with placeholders.
 - The product must never import, reference or depend on SpecLoom.
+- Do not run git commit, push or branch commands: SpecLoom commits and merges your owned paths for you.
+- Never commit infrastructure state or secrets: *.tfstate, .terraform/, *.tfvars, .env files.
 """
 
 
-def render_prompt(task: TaskEnvelope) -> str:
+def render_prompt(task: TaskEnvelope, visible_dirs: list[str] | None = None) -> str:
     """One instruction block shared by every harness, so behaviour is consistent across vendors."""
     product = task.product
     layers = task.stack.get("layers", {})
@@ -66,12 +68,26 @@ def render_prompt(task: TaskEnvelope) -> str:
     standards = task.org.get("standards", {})
     features = task.params.get("features") or product.get("features") or []
     feature_text = "\n".join(f"  - {f}" for f in features) or "  - (see docs/spec/prd.md)"
-    extra = "\n".join(f"  - {p}" for p in task.extra_dirs)
+    extra = "\n".join(f"  - {p}" for p in (visible_dirs if visible_dirs is not None else task.extra_dirs))
+    raw_guidelines = (product.get("guidelines_text") or "").strip()
+    guidelines_block = (
+        f"# The company's own infra & security guidelines (override the defaults above)\n"
+        f"Source: {product.get('guidelines_name') or 'provided by the requester'}. The normalized checklist is "
+        f"docs/spec/guardrails.yaml (when present). Never contradict these.\n\n{raw_guidelines[:12000]}\n\n"
+        if raw_guidelines else ""
+    )
+    feedback = task.params.get("feedback")
+    fix_block = (
+        "# FIX REQUIRED (converge loop)\nA quality gate rejected the previous output of this task. Fix every issue below "
+        f"inside the paths you own, keep what already works, and add a test that proves the fix.\n{feedback}\n"
+        if feedback else ""
+    )
     return f"""You are the {task.role} on a SpecLoom delivery team. Work autonomously and do not ask questions.
 
 # Task {task.node_key}: {task.title}
 {task.instructions}
 
+{fix_block}
 # Product
 Name: {product.get('name')}
 Door: {product.get('door')}
@@ -97,6 +113,10 @@ Org standards: test coverage >= {standards.get('test_coverage_min', 80)}%, acces
 
 {steering}
 
-# Finish
+# Deployment target
+{product.get('deploy_target', 'local')} (region: {product.get('region') or 'per guidelines / cloud default'}).
+Deployment results go to deploy/outputs.json (web_url, api_url, resources).
+
+{guidelines_block}# Finish
 When done, reply with a short summary (3-6 lines): what you created, which tests you added, any assumptions.
 """

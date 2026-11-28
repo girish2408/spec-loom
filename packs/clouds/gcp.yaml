@@ -1,0 +1,12 @@
+id: gcp
+name: Google Cloud
+description: Cloud Run + Cloud SQL PostgreSQL + Secret Manager, provisioned with OpenTofu.
+default_region: me-central1
+credentials: [GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT]
+cli: gcloud
+deploy: |
+  Authenticate with the service-account file in GOOGLE_APPLICATION_CREDENTIALS. Provision with OpenTofu in
+  infra/gcp/: Artifact Registry, Cloud Run services, Cloud SQL PostgreSQL (private IP), Secret Manager. Label every
+  resource app={slug}. Write deploy/outputs.json with web_url, api_url and resource names.
+verify: "gcloud run services list --filter=metadata.labels.app={slug} --format='value(metadata.name)'"
+state_backend: Keep OpenTofu state in a GCS backend; never locally.

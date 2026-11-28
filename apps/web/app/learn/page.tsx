@@ -4,7 +4,11 @@ import Link from "next/link";
 
 const SECTIONS = [
   ["what", "What SpecLoom does"],
+  ["e2e", "From idea to live product"],
   ["first-run", "Your first run (5 minutes)"],
+  ["tasks", "The 19 tasks and their loops"],
+  ["reviews", "Reviews over time"],
+  ["security", "How your code and keys are protected"],
   ["doors", "Choosing a door"],
   ["board", "Reading the live board"],
   ["approvals", "Approvals and autonomy"],
@@ -14,6 +18,28 @@ const SECTIONS = [
   ["glossary", "Glossary"],
   ["faq", "FAQ & troubleshooting"],
 ] as const;
+
+const TASKS: [string, string, string][] = [
+  ["T01", "Clarified requirement + logged assumptions", "Business"],
+  ["T02", "Business requirements (BRD): objectives, KPIs, constraints", "Business"],
+  ["T03", "Features (F01…) and user stories with acceptance criteria", "Business"],
+  ["T04", "UX flows and screen inventory", "Design"],
+  ["T05", "Solution architecture + decision records (ADRs)", "Design"],
+  ["T06", "Threat model (STRIDE) with mitigations", "Security"],
+  ["T07", "Infrastructure plan checked against your guardrails", "Infrastructure"],
+  ["T08", "API contract (OpenAPI 3.1)", "Contracts"],
+  ["T09", "Data schema + migrations plan", "Contracts"],
+  ["T10", "Design tokens + component list", "Contracts"],
+  ["T11", "Infrastructure as code + CI pipeline skeleton", "Infrastructure"],
+  ["T12", "Backend build — one task per group of 3 features", "Application"],
+  ["T13", "Web build — one task per group of 3 features", "Application"],
+  ["T14", "Mobile build (iOS + Android) — per feature group", "Application"],
+  ["T15", "Code review per lane with a verdict", "Quality"],
+  ["T16", "End-to-end tests per user story", "Quality"],
+  ["T17", "Deployment (local docker compose)", "Release"],
+  ["T18", "Smoke, scalability and latency tests (k6 thresholds)", "Quality"],
+  ["T19", "Traceability matrix + release notes", "Release"],
+];
 
 const GLOSSARY: [string, string][] = [
   ["Spec", "The written description of the product in docs/spec/: PRD, architecture, contracts, threat model. The source of truth."],
@@ -73,6 +99,35 @@ export default function Learn() {
             </div>
           </section>
 
+          <section id="e2e" className="card">
+            <h2>From idea to live product</h2>
+            <p>The minimum you give is <b>your idea and where it should run</b>. Everything else has a default.</p>
+            <table className="tbl">
+              <thead><tr><th>You give</th><th>Required?</th><th>If you leave it out</th></tr></thead>
+              <tbody>
+                <tr><td>Idea (name + a sentence or two)</td><td>Yes</td><td>—</td></tr>
+                <tr><td>Deploy to: This computer, Railway, Azure, AWS, Google Cloud</td><td>Yes</td><td>This computer</td></tr>
+                <tr><td>Your infra &amp; security guidelines (paste or upload)</td><td>No</td><td>Your Org Profile&apos;s default guardrail pack</td></tr>
+                <tr><td>Region</td><td>No</td><td>First region your guidelines allow, else the cloud&apos;s default</td></tr>
+                <tr><td>Platforms, features, stack, budget, autonomy</td><td>No</td><td>Org Profile defaults</td></tr>
+              </tbody>
+            </table>
+            <p style={{ marginTop: "0.75rem" }}>What happens with your guidelines and cloud:</p>
+            <ol>
+              <li><b>T00</b> reads your guidelines and turns them into a checklist (<code>docs/spec/guardrails.yaml</code>): allowed regions and services, forbidden services, required tags, security controls. Every agent also reads the original text.</li>
+              <li><b>T11</b> writes infrastructure code for your cloud. A gate checks it against your checklist (wrong region, forbidden service, missing tags) and sends violations back to be fixed.</li>
+              <li>If your rules say an <b>infra team provisions</b> resources, the run writes the request and waits for their approval.</li>
+              <li><b>T17</b> deploys. Gates then confirm the resources exist in the cloud and that every URL answers.</li>
+              <li><b>T18</b> runs smoke, scalability and latency tests against the live URL.</li>
+              <li>The run board shows <b>🚀 Live product</b> with the URLs, mobile build links and resources.</li>
+            </ol>
+            <div className="alert alert-warn small">
+              Before a real run can deploy to a cloud, an admin adds that cloud&apos;s credentials to <code>.env</code>.{" "}
+              <Link href="/settings">Settings</Link> shows exactly what is missing. SpecLoom refuses to start a real run
+              to a cloud that is not ready, so you never pay for work that cannot be deployed.
+            </div>
+          </section>
+
           <section id="first-run" className="card">
             <h2>Your first run (5 minutes)</h2>
             <ol className="stack" style={{ paddingLeft: "1.2rem" }}>
@@ -84,6 +139,10 @@ export default function Learn() {
                 where patients book slots on web or phone and get WhatsApp reminders.”
               </li>
               <li>Pick platforms (Web, iOS, Android). Optionally list features, one per line — each becomes parallel work.</li>
+              <li>
+                Under <b>Where it runs</b>, pick a deploy target (keep <b>This computer</b> for a first try) and
+                optionally paste or upload your infra &amp; security guidelines.
+              </li>
               <li>
                 Keep <b>Harness = Simulated</b>. It runs the whole workflow with placeholder content and costs nothing.
               </li>
@@ -103,6 +162,78 @@ export default function Learn() {
                 produced, or open the product folder on your machine.
               </li>
             </ol>
+          </section>
+
+          <section id="tasks" className="card">
+            <h2>The 19 tasks and their loops</h2>
+            <p>
+              A new idea runs through 19 numbered tasks, like a full delivery team. You type the problem once; the
+              tasks run <b>by themselves</b>, in order where one needs another&apos;s output and <b>in parallel</b> where
+              they don&apos;t. You only step in at approvals (two at the default autonomy).
+            </p>
+            <table className="tbl">
+              <thead>
+                <tr><th>Task</th><th>What it produces</th><th>Phase</th></tr>
+              </thead>
+              <tbody>
+                {TASKS.map(([no, what, phase]) => (
+                  <tr key={no}><td><b>{no}</b></td><td>{what}</td><td className="small muted">{phase}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <h3 style={{ marginTop: "1rem" }}>Two kinds of loop</h3>
+            <div className="grid grid-2">
+              <div className="alert alert-info">
+                <b>🔁 Task loop (inside every task)</b>
+                <div className="small">
+                  The agent does the work → SpecLoom checks it (required files and sections present, only its own
+                  files touched, lint and tests pass for code) → anything wrong goes back to the same agent with the
+                  exact problems → repeat, up to 3 times. Cards show “🔁 2 loops” when this happened.
+                </div>
+              </div>
+              <div className="alert alert-info">
+                <b>↩ Fix loop (at every gate)</b>
+                <div className="small">
+                  When a gate fails — spec consistency, code review, tests, security scan, smoke or performance — the
+                  exact findings go back to the tasks that can fix them, which re-run, then the gate checks again. Up
+                  to 3 times before the run stops and asks for you.
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section id="reviews" className="card">
+            <h2>Reviews over time</h2>
+            <p>
+              Deep products are reviewed step by step. Every approval shows <b>evidence</b>: the files changed since the
+              last approval, the spec documents to read, the checks so far and the spend. You then choose:
+            </p>
+            <table className="tbl">
+              <tbody>
+                <tr><td><b>✓ Approve</b></td><td>The run continues.</td></tr>
+                <tr><td><b>↩ Request changes</b></td><td>Your comment goes word for word to the tasks before this point. They redo the work and you are asked again (round 2, 3 …, up to 5).</td></tr>
+                <tr><td><b>Reject</b></td><td>The run stops. Resume later asks you again in a new round.</td></tr>
+              </tbody>
+            </table>
+            <p style={{ marginTop: "0.75rem" }}>
+              Who may decide is set per approval in the Org Profile (architect, release manager, infra team …). With a
+              webhook configured, Teams or Slack is notified when a review is waiting, when a run fails and when it is
+              delivered. Products are deployed to <b>staging</b> first; <b>production</b> needs a promotion approval.
+              Every delivered environment can be <b>rolled back</b> to an earlier release or <b>destroyed</b>.
+            </p>
+          </section>
+
+          <section id="security" className="card">
+            <h2>How your code and keys are protected</h2>
+            <ul>
+              <li><b>Separate planes.</b> The portal and API never hold AI or cloud keys and never run generated code. A separate worker does.</li>
+              <li><b>One sandbox per task.</b> Every agent task and every check runs in a throw-away, locked-down container (no root, no extra privileges, read-only system, CPU/memory limits).</li>
+              <li><b>Only the keys a task needs.</b> Builders get the AI model key only. Only deploy tasks get the cloud deploy identity. Tests get nothing secret.</li>
+              <li><b>Your own model endpoint.</b> Claude can run through Amazon Bedrock or Google Vertex AI, and any OpenAI-compatible endpoint (e.g. Azure OpenAI) through the Generic harness.</li>
+              <li><b>Sign-in and roles.</b> Company SSO or access tokens; every approval checks the approver&apos;s role.</li>
+              <li><b>Tamper-evident audit log.</b> Every action is recorded and hash-chained; admins can verify it.</li>
+              <li><b>No secrets in Git.</b> Infrastructure state and variable files are ignored, and the security gate fails if one is ever committed.</li>
+            </ul>
           </section>
 
           <section id="doors" className="card">
@@ -160,7 +291,7 @@ export default function Learn() {
               </span>
               <span className="badge waiting">waiting — needs your approval</span>
               <span className="badge passed">passed</span>
-              <span className="badge failed">failed — retried once, then stops</span>
+              <span className="badge failed">failed — after 3 loops</span>
               <span className="badge">skipped — an earlier task failed</span>
             </div>
             <ul>
@@ -171,6 +302,12 @@ export default function Learn() {
                 not pass. <b>Cancel</b> stops immediately.
               </li>
               <li>The cost meter shows spend against the budget. SpecLoom refuses to start a task that would exceed it.</li>
+              <li>
+                <b>Fix loops:</b> when a check fails (tests, security scan, spec consistency, smoke test), SpecLoom
+                sends the exact failure back to the tasks that can fix it and re-runs them and the check — up to 3
+                times. You will see cards go back to pending and a “Fix loop 1/3” line in the log. Only after 3
+                failed loops does the run stop and ask for you.
+              </li>
             </ul>
           </section>
 
@@ -185,6 +322,11 @@ export default function Learn() {
                 </tr>
               </thead>
               <tbody>
+                <tr>
+                  <td>L0</td>
+                  <td>Every single task (19+ sign-offs)</td>
+                  <td>Fully supervised delivery, audits, first adoption in a regulated team</td>
+                </tr>
                 <tr>
                   <td>L1</td>
                   <td>Every wave (spec, contracts, build, release)</td>

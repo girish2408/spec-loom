@@ -13,6 +13,8 @@ from ..intake import Intake
 
 SPEC = "docs/spec"
 FEATURES_PER_NODE = 3
+FIX_LOOPS = 3  # converge loop: how often a failed gate may send work back (architecture.md §4.6)
+REVIEW_LOOPS = 5  # how often a reviewer may request changes at one approval (enterprise.md §6)
 
 
 @dataclass
@@ -65,6 +67,8 @@ def _approval_required(org: dict[str, Any], gate: str, autonomy: str) -> bool:
     rule = org.get("approval_chain", {}).get(gate, {})
     if rule.get("role") in (None, "none"):
         return False
+    if autonomy == "L0":
+        return True
     return autonomy in rule.get("required_at", ["L1", "L2"])
 
 
@@ -72,7 +76,8 @@ def _approver(org: dict[str, Any], gate: str, fallback: str) -> str:
     return org.get("approval_chain", {}).get(gate, {}).get("role", fallback)
 
 
-def _approval(key: str, title: str, wave: int, deps: list[str], org: dict, gate: str, autonomy: str) -> NodeSpec:
+def _approval(key: str, title: str, wave: int, deps: list[str], org: dict, gate: str, autonomy: str,
+              fix: list[str] | None = None) -> NodeSpec:
     return NodeSpec(
         key=key,
         title=title,
@@ -83,6 +88,7 @@ def _approval(key: str, title: str, wave: int, deps: list[str], org: dict, gate:
         depends_on=deps,
         approver=_approver(org, gate, "architect"),
         required=_approval_required(org, gate, autonomy),
+        params={"fix_targets": fix or [], "max_loops": REVIEW_LOOPS} if fix else {},
     )
 
 
@@ -94,17 +100,20 @@ def _gate(key: str, title: str, wave: int, deps: list[str], check: str, **params
 
 
 def _build_nodes(
-    lanes: list[str], intake: Intake, stack: dict, deps: list[str], wave: int, verb: str, prefix: str
+    lanes: list[str], intake: Intake, stack: dict, deps: list[str], wave: int, verb: str, prefix: str,
+    numbers: dict[str, str] | None = None,
 ) -> list[NodeSpec]:
     nodes: list[NodeSpec] = []
     groups = _chunks(intake.features, FEATURES_PER_NODE)
     for lane in lanes:
+        tag = (numbers or {}).get(lane)
         for idx, group in enumerate(groups, start=1):
             scope = ", ".join(group) if group else "all features in the PRD"
+            key_prefix = f"{tag.lower()}.{lane}" if tag else f"{prefix}.{lane}"
             nodes.append(
                 NodeSpec(
-                    key=f"{prefix}.{lane}.f{idx:02d}",
-                    title=f"{verb} {lane}: {scope}"[:230],
+                    key=f"{key_prefix}.f{idx:02d}",
+                    title=(f"{tag} · " if tag else "") + f"{verb} {lane}: {scope}"[:220],
                     wave=wave,
                     lane=lane,
                     role=f"{lane}-engineer",
@@ -121,96 +130,318 @@ def _build_nodes(
     return nodes
 
 
-def _l1_checkpoint(nodes: list[NodeSpec], key: str, title: str, wave: int, deps: list[str], autonomy: str) -> str | None:
+def _l1_checkpoint(nodes: list[NodeSpec], key: str, title: str, wave: int, deps: list[str], autonomy: str,
+                   fix: list[str] | None = None) -> str | None:
     """At L1 a human approves every wave; insert a checkpoint and return its key."""
     if autonomy != "L1":
         return None
     nodes.append(
         NodeSpec(key=key, title=title, wave=wave, lane="governance", role="approver", handler="approval",
-                 depends_on=deps, approver="product-owner", required=True)
+                 depends_on=deps, approver="product-owner", required=True,
+                 params={"fix_targets": fix or [], "max_loops": REVIEW_LOOPS} if fix else {})
     )
     return key
+
+
+# ---------------------------------------------------------------------------- deployment & guidelines
+
+
+def _region(intake: Intake, env: dict[str, Any]) -> str:
+    allowed = env["guardrails"].get("cloud", {}).get("allowed_regions") or []
+    return intake.region or (allowed[0] if allowed else env["cloud"].get("default_region", "default"))
+
+
+def _guidelines(n: list[NodeSpec], intake: Intake) -> list[str]:
+    """T00: turn the requester's own guidelines into an enforceable checklist. Returns keys to depend on."""
+    if not intake.guidelines_text.strip():
+        return []
+    n.append(_agent(
+        "T00", "t00.guidelines", "Your guidelines → enforceable checklist", 0, "security", "compliance-analyst", [],
+        [f"{SPEC}/guardrails.md", f"{SPEC}/guardrails.yaml"],
+        "Read the company guidelines given in the prompt. Write guardrails.md (every rule in plain language, grouped "
+        "under '## Infrastructure', '## Security' and '## Delivery') and guardrails.yaml with exactly these lists: "
+        "allowed_regions, allowed_services, forbidden_services, required_tags, security_controls. Quote the source "
+        "line for each rule. Anything ambiguous goes into docs/spec/assumptions.md.",
+        tier="frontier", sections={f"{SPEC}/guardrails.md": ["## Infrastructure", "## Security"]}))
+    n.append(_gate("g.guidelines", "Guidelines checklist complete", 0, ["t00.guidelines"], "guidelines_checklist",
+                   fix_targets=["t00.guidelines"], max_loops=FIX_LOOPS))
+    return ["g.guidelines"]
+
+
+def _iac_instructions(intake: Intake, env: dict[str, Any]) -> str:
+    cloud = env["cloud"]
+    target = cloud["id"]
+    if target == "local":
+        return ("Create docker-compose.yml that runs the whole product (web on host port 8080, API on 8081, "
+                "database not published), Dockerfiles per service, and a CI pipeline in .github/workflows/.")
+    return (f"Create infrastructure code for {cloud['name']} in infra/{target}/ (region {_region(intake, env)}) "
+            "using OpenTofu, following docs/spec/guardrails.yaml when it exists and the guardrail pack otherwise: "
+            "only allowed services and regions, required tags on every resource, secrets only from the cloud vault. "
+            "Also create Dockerfiles per service, a docker-compose.yml for local development and a CI pipeline in "
+            ".github/workflows/. Do not apply anything yet.")
+
+
+def environments(org: dict[str, Any], cloud: dict[str, Any]) -> list[str]:
+    if cloud.get("id") == "local":
+        return ["local"]
+    envs = org.get("delivery", {}).get("environments") or ["staging", "production"]
+    return [str(e) for e in envs]
+
+
+def _deploy_instructions(intake: Intake, env: dict[str, Any], name: str, mode: str) -> str:
+    cloud = env["cloud"]
+    deploy_text = cloud.get("deploy", "").replace("{slug}", env["slug"]).replace("deploy/outputs.json",
+                                                                                 f"deploy/{name}/outputs.json")
+    state = cloud.get("state_backend", "")
+    return (
+        f"Deploy the product to {cloud['name']} environment '{name}' (region {_region(intake, env)}). Use the same "
+        f"infrastructure code for every environment, parameterised by environment name. {deploy_text} {state} "
+        + ("Resources were provisioned by the infra team from infra/requests/: deploy the application onto them only. "
+           if mode == "request-file" and cloud["id"] != "local" else "")
+        + "If EXPO_TOKEN is set and the product has a mobile app, run `eas build --platform all --profile preview "
+          f"--non-interactive` and list the build URLs as mobile_builds. Write deploy/{name}/outputs.json with "
+          "web_url and/or api_url (public URLs), resources (list) and release (the git tag or commit deployed). "
+          "Update README.md with the live URLs and how to redeploy, roll back and destroy this environment."
+    )
+
+
+def _release_tail(
+    n: list[NodeSpec], deps: list[str], intake: Intake, stack: dict, org: dict, env: dict[str, Any],
+    code_keys: list[str], numbered: bool, perf: bool = True, provision: bool = True,
+) -> str:
+    """Per environment: (provision) -> deploy -> resources exist -> live -> [contract + perf in the first env],
+    with a promotion approval before every later environment (enterprise.md §5). Returns the last key."""
+    a = intake.autonomy
+    cloud = env["cloud"]
+    slug = env["slug"]
+    mode = env["guardrails"].get("provisioning", {}).get("mode", "direct-apply")
+    envs = environments(org, cloud)
+    last = None
+    prev_deps = list(deps)
+    if provision and mode == "request-file" and cloud["id"] != "local":
+        n.append(NodeSpec(
+            "a.provisioned", "Infra team provisioned the requested resources", 5, "governance", "approver",
+            "approval", prev_deps, approver=env["guardrails"].get("provisioning", {}).get("approver", "infra-team"),
+            required=True))
+        prev_deps = ["a.provisioned"]
+    backend_keys = [k for k in code_keys if ".backend." in k]
+    for idx, name in enumerate(envs):
+        first = idx == 0
+        if not first:
+            promote = f"a.promote.{name}"
+            approval = _approval(promote, f"Promote to {name}", 5, prev_deps, org, "promote", a, fix=code_keys)
+            if intake.door == "change" and intake.change_type == "bug":
+                approval.required = False  # small bugs: green tests are enough (product-spec §3)
+            n.append(approval)
+            prev_deps = [promote]
+        key = f"t17.deploy.{name}" if numbered else f"w5.deploy.{name}"
+        title = f"Deploy to {cloud['name']} · {name}"
+        owns = [*lane_owns(stack, "infra"), f"deploy/{name}/**"]
+        text = _deploy_instructions(intake, env, name, mode)
+        if numbered:
+            node = _agent("T17", key, title, 5, "infrastructure", "devops-engineer", prev_deps, owns, text)
+        else:
+            node = NodeSpec(key, title, 5, "infrastructure", "devops-engineer", "agent", prev_deps, owns, text)
+        node.params.update({"environment": name, "deploy": True, "cloud": cloud["id"]})
+        n.append(node)
+        n.append(_gate(f"g.infra_verify.{name}", f"Resources exist in {cloud['name']} · {name}", 5, [key],
+                       "infra_verify", cloud=cloud["id"], slug=slug, environment=name, fix_targets=[key],
+                       max_loops=FIX_LOOPS))
+        n.append(_gate(f"g.live.{name}", f"Live URLs respond · {name}", 5, [f"g.infra_verify.{name}"], "live_health",
+                       environment=name, fix_targets=[key], max_loops=FIX_LOOPS))
+        last = f"g.live.{name}"
+        if first:
+            n.append(_gate(f"g.contract.{name}", f"API matches the frozen contract · {name}", 5, [last],
+                           "contract_test", environment=name, fix_targets=backend_keys or [key], max_loops=FIX_LOOPS))
+            last = f"g.contract.{name}"
+            if perf:
+                perf_key = "t18.perf" if numbered else "w5.perf"
+                perf_text = ("Write k6 scripts in tests/perf/: smoke.js (1 user, 1 minute), scalability.js (ramp "
+                             "to 100 virtual users), latency.js (p95 < 500 ms, error rate < 1%). Read BASE_URL from "
+                             "__ENV.BASE_URL. Every script defines thresholds. Add tests/perf/README.md.")
+                title_p = f"Smoke, scalability + latency tests · {name}"
+                if numbered:
+                    n.append(_agent("T18", perf_key, title_p, 5, "quality", "sre", [last], ["tests/perf/**"], perf_text))
+                else:
+                    n.append(NodeSpec(perf_key, title_p, 5, "quality", "sre", "agent", [last], ["tests/perf/**"],
+                                      perf_text))
+                n.append(_gate("g.perf", f"Performance thresholds on the live URL · {name}", 5, [perf_key], "perf",
+                               environment=name, fix_targets=[perf_key, *backend_keys], max_loops=FIX_LOOPS))
+                last = "g.perf"
+        prev_deps = [last]
+    assert last is not None
+    return last
+
+
+def compile_ops(op: str, environment: str, cloud: dict[str, Any], slug: str, stack: dict[str, Any],
+                tag: str | None = None) -> list[NodeSpec]:
+    """Ops runs (enterprise.md §5): roll an environment back to a release tag, or destroy it."""
+    owns = [f"deploy/{environment}/**"]
+    nodes: list[NodeSpec] = []
+    if op == "rollback":
+        if not tag:
+            raise ValueError("rollback needs a release tag")
+        nodes.append(NodeSpec(
+            "o.rollback", f"Roll back {environment} to {tag}", 5, "infrastructure", "devops-engineer", "agent", [],
+            owns, f"This working copy is the product at release {tag}. Redeploy exactly this version to "
+                  f"{cloud['name']} environment '{environment}' using the existing infrastructure code and remote "
+                  f"state; do not change infrastructure. Write deploy/{environment}/outputs.json (web_url, api_url, "
+                  f"resources, release: '{tag}').",
+            params={"base_ref": tag, "environment": environment, "deploy": True, "cloud": cloud["id"]}))
+        nodes.append(_gate(f"g.infra_verify.{environment}", f"Resources exist · {environment}", 5, ["o.rollback"],
+                           "infra_verify", cloud=cloud["id"], slug=slug, environment=environment))
+        nodes.append(_gate(f"g.live.{environment}", f"Live URLs respond · {environment}", 5,
+                           [f"g.infra_verify.{environment}"], "live_health", environment=environment))
+    elif op == "destroy":
+        nodes.append(NodeSpec(
+            "o.destroy", f"Destroy {environment}", 5, "infrastructure", "devops-engineer", "agent", [], owns,
+            f"Destroy every resource of environment '{environment}' in {cloud['name']} using the infrastructure code "
+            f"and remote state (e.g. `tofu destroy`). Then write deploy/{environment}/outputs.json as "
+            '{"destroyed": true, "resources": []}.',
+            params={"environment": environment, "deploy": True, "cloud": cloud["id"]}))
+        nodes.append(_gate(f"g.destroyed.{environment}", f"No resources left · {environment}", 5, ["o.destroy"],
+                           "infra_gone", cloud=cloud["id"], slug=slug, environment=environment,
+                           fix_targets=["o.destroy"], max_loops=FIX_LOOPS))
+    else:
+        raise ValueError(f"Unknown ops action {op}")
+    _ = stack
+    validate(nodes)
+    return nodes
+
+
+def _signoff_every_task(nodes: list[NodeSpec]) -> list[NodeSpec]:
+    """Autonomy L0: a human signs off after every agent task before anything downstream starts."""
+    agents = [x for x in nodes if x.handler == "agent"]
+    swap = {x.key: f"s.{x.key}" for x in agents}
+    for node in nodes:
+        node.depends_on = [swap.get(d, d) for d in node.depends_on]
+    signoffs = [
+        NodeSpec(f"s.{x.key}", f"Sign off: {x.title}"[:230], x.wave, "governance", "approver", "approval", [x.key],
+                 approver="product-owner", required=True,
+                 params={"fix_targets": [x.key], "max_loops": REVIEW_LOOPS})
+        for x in agents
+    ]
+    return nodes + signoffs
 
 
 # ---------------------------------------------------------------------------- doors
 
 
-def _graph_new(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
+def _agent(no: str, key: str, title: str, wave: int, lane: str, role: str, deps: list[str], owns: list[str],
+           instructions: str, tier: str = "standard", sections: dict[str, list[str]] | None = None) -> NodeSpec:
+    """A numbered spine task (T01..T19). `sections` are headings the task's own loop checks for."""
+    return NodeSpec(key=key, title=f"{no} · {title}", wave=wave, lane=lane, role=role, handler="agent",
+                    depends_on=deps, owns=owns, instructions=instructions, tier=tier,
+                    params={"task_no": no, "sections": sections or {}})
+
+
+def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> list[NodeSpec]:
+    """The 19-task spine (+ T00 when guidelines are given). Every task loops; every gate can send work back."""
     a = intake.autonomy
     lanes = build_lanes(intake, stack)
     has_ui = any(lane in lanes for lane in ("web", "mobile", "ios", "android"))
     n: list[NodeSpec] = []
+    rules = _guidelines(n, intake)
 
-    n.append(NodeSpec("w0.clarify", "Clarify intake and log assumptions", 0, "product", "analyst", "agent",
-                      owns=[f"{SPEC}/intake.md", f"{SPEC}/assumptions.md"], tier="cheap",
-                      instructions="Turn the intake into intake.md (goals, users, scope, out-of-scope) and list every "
-                                   "assumption with its reason in assumptions.md."))
-    w1 = [
-        NodeSpec("w1.prd", "Product requirements + user stories", 1, "product", "pm", "agent", ["w0.clarify"],
-                 [f"{SPEC}/prd.md"], "Write prd.md: features (numbered F01..), user stories with acceptance criteria."),
-        NodeSpec("w1.architecture", "Solution architecture + ADRs", 1, "architecture", "architect", "agent",
-                 ["w0.clarify"], [f"{SPEC}/architecture.md", f"{SPEC}/adr/**"],
-                 "Write architecture.md (components, data flow, deployment) and ADRs for key decisions.",
-                 tier="frontier"),
-        NodeSpec("w1.threat", "Threat model (STRIDE)", 1, "security", "security", "agent", ["w0.clarify"],
-                 [f"{SPEC}/threat-model.md"], "Write a STRIDE threat model with mitigations mapped to the guardrails.",
-                 tier="frontier"),
-        NodeSpec("w1.infra", "Infrastructure plan vs guardrails", 1, "infra", "cloud-architect", "agent",
-                 ["w0.clarify"], [f"{SPEC}/infra-plan.md"],
-                 "Write infra-plan.md: resources, environments, cost estimate; only services allowed by the pack."),
+    # ---- Business (W0-W1)
+    n.append(_agent("T01", "t01.clarify", "Clarify requirement + assumptions", 0, "business", "business-analyst", [],
+                    [f"{SPEC}/intake.md", f"{SPEC}/assumptions.md"],
+                    "Turn the intake into intake.md (goals, users, scope, out of scope). List every assumption with "
+                    "its reason in assumptions.md.", tier="cheap",
+                    sections={f"{SPEC}/intake.md": ["## Goals", "## Users", "## Scope"]}))
+    n.append(_agent("T02", "t02.brd", "Business requirements (BRD)", 1, "business", "product-manager", ["t01.clarify", *rules],
+                    [f"{SPEC}/brd.md"], "Write brd.md: problem, objectives, KPIs, constraints, risks.",
+                    sections={f"{SPEC}/brd.md": ["## Objectives", "## Constraints"]}))
+    n.append(_agent("T03", "t03.stories", "Features + user stories", 1, "business", "business-analyst", ["t02.brd"],
+                    [f"{SPEC}/prd.md"],
+                    "Write prd.md: a '## Features' section with one '### F01: <name>' heading per feature, and a "
+                    "'## User stories' section with one '### US-01 (F01) …' heading per story. Every feature has at "
+                    "least one story; every story has 'Acceptance criteria:' written as Given / When / Then.",
+                    sections={f"{SPEC}/prd.md": ["## Features", "## User stories"]}))
+    n[-1].params["story_files"] = [f"{SPEC}/prd.md"]
+    # ---- Design / Security / Infrastructure (W1, parallel)
+    if has_ui:
+        n.append(_agent("T04", "t04.ux", "UX flows + screen inventory", 1, "design", "ux-designer", ["t03.stories"],
+                        [f"{SPEC}/ux.md"], "Write ux.md: user flows, screen inventory, accessibility notes.",
+                        sections={f"{SPEC}/ux.md": ["## Flows", "## Screens"]}))
+    n.append(_agent("T05", "t05.architecture", "Solution architecture + ADRs", 1, "design", "solution-architect",
+                    ["t02.brd"], [f"{SPEC}/architecture.md", f"{SPEC}/adr/**"],
+                    "Write architecture.md (components, data flow, deployment) and an ADR per key decision.",
+                    tier="frontier", sections={f"{SPEC}/architecture.md": ["## Components", "## Deployment"]}))
+    n.append(_agent("T06", "t06.threat", "Threat model (STRIDE)", 1, "security", "security-engineer", ["t02.brd"],
+                    [f"{SPEC}/threat-model.md"], "Write a STRIDE threat model with mitigations mapped to the guardrails.",
+                    tier="frontier", sections={f"{SPEC}/threat-model.md": ["## Threats", "## Mitigations"]}))
+    n.append(_agent("T07", "t07.infra", "Infrastructure plan vs guardrails", 1, "infrastructure", "cloud-architect",
+                    ["t02.brd"], [f"{SPEC}/infra-plan.md"],
+                    "Write infra-plan.md: resources, environments, cost estimate; only services the pack allows.",
+                    sections={f"{SPEC}/infra-plan.md": ["## Resources", "## Cost"]}))
+    w1 = [x.key for x in n if x.wave == 1]
+    n.append(_gate("g.analyze", "Spec consistency check", 1, w1, "spec_consistency",
+                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"],
+                   fix_targets=w1, max_loops=FIX_LOOPS))
+    n.append(_approval("a.analyze", "Approve the specification", 1, ["g.analyze"], org, "analyze", a, fix=w1))
+
+    # ---- Contracts (W2, parallel)
+    w2 = [
+        _agent("T08", "t08.api", "API contract (OpenAPI 3.1)", 2, "application", "api-engineer", ["a.analyze"],
+               [f"{SPEC}/contracts/openapi.yaml"], "Write the complete OpenAPI 3.1 contract covering every user story."),
+        _agent("T09", "t09.data", "Data schema + migrations plan", 2, "application", "data-engineer", ["a.analyze"],
+               [f"{SPEC}/contracts/schema.sql"], "Write the relational schema with keys, indexes and constraints."),
+        _agent("T11", "t11.iac", f"Infra as code for {env['cloud']['name']} + CI", 2, "infrastructure", "devops-engineer",
+               ["a.analyze"], lane_owns(stack, "infra"), _iac_instructions(intake, env)),
     ]
     if has_ui:
-        w1.append(NodeSpec("w1.ux", "UX flows and screen list", 1, "design", "ux", "agent", ["w0.clarify"],
-                           [f"{SPEC}/ux.md"], "Write ux.md: user flows, screen inventory, accessibility notes."))
-    n.extend(w1)
-    w1_keys = [x.key for x in w1]
-    n.append(_gate("g.analyze", "Spec consistency check", 1, w1_keys, "spec_consistency",
-                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"]))
-    n.append(_approval("a.analyze", "Approve the specification", 1, ["g.analyze"], org, "analyze", a))
-
-    contracts = [
-        NodeSpec("w2.api", "API contract (OpenAPI 3.1)", 2, "architecture", "architect", "agent", ["a.analyze"],
-                 [f"{SPEC}/contracts/openapi.yaml"], "Write the complete OpenAPI 3.1 contract for every story."),
-        NodeSpec("w2.data", "Data schema + migrations plan", 2, "backend", "data-engineer", "agent", ["a.analyze"],
-                 [f"{SPEC}/contracts/schema.sql"], "Write the relational schema with keys, indexes and constraints."),
-        NodeSpec("w2.iac", "Infrastructure skeleton", 2, "infra", "devops", "agent", ["a.analyze"],
-                 lane_owns(stack, "infra"), "Create the local docker-compose and CI skeleton for the product."),
-    ]
-    if has_ui:
-        contracts.append(NodeSpec("w2.tokens", "Design tokens + component list", 2, "design", "ux", "agent",
-                                  ["a.analyze"], [f"{SPEC}/contracts/design-tokens.json"],
-                                  "Write design tokens (colour, type, spacing, radius) and the component list."))
-    n.extend(contracts)
-    n.append(_gate("g.freeze", "Contract freeze v1.0", 2, [c.key for c in contracts], "contract_freeze",
+        w2.append(_agent("T10", "t10.tokens", "Design tokens + component list", 2, "design", "ux-designer",
+                         ["a.analyze"], [f"{SPEC}/contracts/design-tokens.json"],
+                         "Write design tokens (colour, type, spacing, radius) and the component list."))
+    n.extend(w2)
+    n.append(_gate("g.freeze", "Contract freeze v1.0", 2, [c.key for c in w2], "contract_freeze",
                    required_files=[f"{SPEC}/contracts/openapi.yaml", f"{SPEC}/contracts/schema.sql"]))
-    build_dep = _l1_checkpoint(n, "a.contracts", "Approve frozen contracts", 2, ["g.freeze"], a) or "g.freeze"
+    n.append(_gate("g.infra_policy", "Infra code obeys your guidelines", 2, ["t11.iac"], "infra_policy",
+                   fix_targets=["t11.iac"], max_loops=FIX_LOOPS))
+    build_dep = _l1_checkpoint(n, "a.contracts", "Approve frozen contracts", 2, ["g.freeze"], a,
+                               fix=[c.key for c in w2]) or "g.freeze"
 
-    builds = _build_nodes(lanes, intake, stack, [build_dep], 3, "Build", "w3")
-    builds.append(NodeSpec("w3.docs", "Product README and runbook", 3, "docs", "tech-writer", "agent", [build_dep],
-                           lane_owns(stack, "docs"), "Write README.md (setup, run, test) and docs/runbook.md.",
-                           tier="cheap"))
+    # ---- Application build (W3, fan-out per lane x feature group)
+    numbers = {"backend": "T12", "web": "T13", "mobile": "T14", "ios": "T14", "android": "T14"}
+    builds = _build_nodes(lanes, intake, stack, [build_dep], 3, "Build", "t", numbers)
+    code_keys = [b.key for b in builds]
     n.extend(builds)
-    build_keys = [b.key for b in builds]
-    after_build = _l1_checkpoint(n, "a.build", "Approve build output", 3, build_keys, a)
-    w4_deps = [after_build] if after_build else build_keys
+    review_harness = org.get("models", {}).get("review_harness")
+    n.append(_agent("T15", "t15.review", "Code review per lane", 3, "quality", "code-reviewer", code_keys,
+                    [f"{SPEC}/reviews/**"],
+                    "Review every lane's code against the contracts, guardrails and coding standards. Write one "
+                    "file per lane in docs/spec/reviews/<lane>.md listing findings, ending with a line "
+                    "'Verdict: APPROVED' or 'Verdict: CHANGES REQUESTED'.", tier="frontier"))
+    if review_harness:
+        n[-1].params["harness"] = review_harness  # independent model family reviews the builders' code
+    n.append(_gate("g.review", "Review verdicts", 3, ["t15.review"], "review_verdict",
+                   fix_targets=code_keys, max_loops=FIX_LOOPS))
+    after_build = _l1_checkpoint(n, "a.build", "Approve build output", 3, ["g.review"], a, fix=code_keys) or "g.review"
 
-    n.append(NodeSpec("w4.e2e", "End-to-end tests per user story", 4, "qa", "qa", "agent", w4_deps,
-                      ["tests/e2e/**"], "Write one end-to-end test per user story against the running stack."))
-    n.append(_gate("g.tests", "Full test suite", 4, ["w4.e2e"], "test_suite", lanes=lanes))
-    n.append(_gate("g.security", "Security + policy scan", 4, w4_deps, "security_scan"))
-    n.append(_approval("a.release", "Approve release", 4, ["g.tests", "g.security"], org, "release", a))
-    n.append(NodeSpec("w5.deploy", "Local deployment (docker compose)", 5, "infra", "devops", "agent",
-                      ["a.release"], lane_owns(stack, "infra"),
-                      "Make `docker compose up` start the full product locally; document ports in README."))
-    n.append(_gate("g.smoke", "Smoke test", 5, ["w5.deploy"], "smoke"))
-    n.append(NodeSpec("w6.converge", "Spec-vs-code traceability", 6, "architecture", "architect", "agent",
-                      ["g.smoke"], [f"{SPEC}/traceability.md"],
-                      "Map every story to code, tests and contract operations; list any gaps.", tier="cheap"))
-    n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["w6.converge"], "finalize", version="1.0.0"))
+    # ---- Quality (W4)
+    n.append(_agent("T16", "t16.e2e", "End-to-end tests per user story", 4, "quality", "qa-lead", [after_build],
+                    ["tests/e2e/**"], "Write one end-to-end test per user story against the running stack."))
+    n.append(_gate("g.trace", "Every user story has an end-to-end test", 4, ["t16.e2e"], "traceability",
+                   fix_targets=["t16.e2e"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.tests", "Full test suite", 4, ["t16.e2e"], "test_suite", lanes=lanes,
+                   fix_targets=[*code_keys, "t16.e2e"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, [after_build], "security_scan",
+                   fix_targets=code_keys, max_loops=FIX_LOOPS))
+    n.append(_approval("a.release", "Approve release", 4, ["g.trace", "g.tests", "g.security"], org, "release", a,
+                       fix=[*code_keys, "t16.e2e"]))
+
+    # ---- Release (W5-W6): provision -> deploy -> verify resources -> verify live -> performance
+    last = _release_tail(n, ["a.release", "g.infra_policy"], intake, stack, org, env, code_keys, numbered=True)
+    n.append(_agent("T19", "t19.converge", "Traceability + release notes", 6, "release", "release-manager",
+                    [last], [f"{SPEC}/traceability.md", f"{SPEC}/release-notes.md"],
+                    "Map every story to code, tests and contract operations; list gaps; write release notes.",
+                    tier="cheap", sections={f"{SPEC}/traceability.md": ["## Traceability"]}))
+    n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["t19.converge"], "finalize", version="1.0.0"))
     return n
 
 
-def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str) -> list[NodeSpec]:
+def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str, env: dict[str, Any]) -> list[NodeSpec]:
     a = intake.autonomy
     lanes = intake.affected_lanes or build_lanes(intake, stack)
     is_bug = intake.change_type == "bug"
@@ -231,22 +462,25 @@ def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str) -> lis
                       "List the files, contracts and lanes this change touches and the tests that must be re-run."))
     builds = _build_nodes(lanes, intake, stack, ["w1.delta", "w1.impact"], 3, "Fix" if is_bug else "Implement", "w3")
     n.extend(builds)
-    n.append(_gate("g.tests", "Full test suite (regression included)", 4, [b.key for b in builds], "test_suite",
-                   lanes=lanes))
-    n.append(_gate("g.security", "Security + policy scan", 4, [b.key for b in builds], "security_scan"))
+    keys = [b.key for b in builds]
+    n.append(_gate("g.tests", "Full test suite (regression included)", 4, keys, "test_suite",
+                   lanes=lanes, fix_targets=keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan", fix_targets=keys, max_loops=FIX_LOOPS))
     merge_deps = ["g.tests", "g.security"]
     if not is_bug:
-        n.append(_approval("a.merge", "Approve feature merge", 4, merge_deps, org, "feature_merge", a))
+        n.append(_approval("a.merge", "Approve feature merge", 4, merge_deps, org, "feature_merge", a, fix=keys))
         merge_deps = ["a.merge"]
     n.append(_gate("g.merge", "Auto-merge when all tests pass" if is_bug else "Merge to main", 5, merge_deps, "merge"))
-    n.append(_gate("g.done", "Bump spec version", 6, ["g.merge"], "finalize", bump=True))
+    last = _release_tail(n, ["g.merge"], intake, stack, org, env, keys, numbered=False, perf=False, provision=False)
+    n.append(_gate("g.done", "Bump spec version", 6, [last], "finalize", bump=True))
     return n
 
 
-def _graph_adopt(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
+def _graph_adopt(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> list[NodeSpec]:
     a = intake.autonomy
     lanes = build_lanes(intake, stack)
     n: list[NodeSpec] = []
+    rules = _guidelines(n, intake)
     assess = [
         NodeSpec("w0.stack", "Detect current stack and structure", 0, "architecture", "analyst", "agent", [],
                  [f"{SPEC}/assessment/stack.md"], "Inventory the source app: languages, frameworks, structure.",
@@ -256,7 +490,7 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
     ]
     n.extend(assess)
     n.append(_gate("g.baseline", "Baseline security scan of source", 0, [], "source_scan"))
-    base = [x.key for x in assess] + ["g.baseline"]
+    base = [x.key for x in assess] + ["g.baseline", *rules]
     reverse = [
         NodeSpec("w1.reverse", "Reverse-spec: PRD from code", 1, "product", "pm", "agent", base, [f"{SPEC}/prd.md"],
                  "Write prd.md describing what the app does today, feature by feature (F01..)."),
@@ -273,32 +507,51 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
                       "Compare the app with the company standard stack and Org Profile; plan the migration.",
                       tier="frontier"))
     n.append(_gate("g.analyze", "Spec consistency check", 1, ["w1.gap"], "spec_consistency",
-                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/gap-plan.md"]))
-    n.append(_approval("a.gap", "Approve migration plan", 1, ["g.analyze"], org, "gap_plan", a))
+                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/gap-plan.md"],
+                   fix_targets=[*[r.key for r in reverse], "w1.gap"], max_loops=FIX_LOOPS))
+    n.append(_approval("a.gap", "Approve migration plan", 1, ["g.analyze"], org, "gap_plan", a,
+                       fix=[*[r.key for r in reverse], "w1.gap"]))
     n.append(_gate("g.freeze", "Contract freeze v1.0", 2, ["a.gap"], "contract_freeze",
                    required_files=[f"{SPEC}/contracts/openapi.yaml"]))
     builds = _build_nodes(lanes, intake, stack, ["g.freeze"], 3, "Migrate", "w3")
-    builds.append(NodeSpec("w3.infra", "CI/CD and local deploy for migrated app", 3, "infra", "devops", "agent",
-                           ["g.freeze"], lane_owns(stack, "infra"), "Create docker-compose and CI for the new stack."))
+    builds.append(NodeSpec("w3.infra", f"Infra as code for {env['cloud']['name']} + CI", 3, "infra", "devops", "agent",
+                           ["g.freeze"], lane_owns(stack, "infra"), _iac_instructions(intake, env)))
     n.extend(builds)
     keys = [b.key for b in builds]
-    n.append(_gate("g.tests", "Full suite incl. characterization parity", 4, keys, "test_suite", lanes=lanes))
-    n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan"))
-    n.append(_gate("g.certify", "Compliance score vs Org Profile", 5, ["g.tests", "g.security"], "certify"))
-    n.append(NodeSpec("w6.evidence", "Evidence pack and handover", 6, "docs", "tech-writer", "agent", ["g.certify"],
+    n.append(_gate("g.tests", "Full suite incl. characterization parity", 4, keys, "test_suite", lanes=lanes,
+                   fix_targets=keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan", fix_targets=keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.infra_policy", "Infra code obeys your guidelines", 3, ["w3.infra"], "infra_policy",
+                   fix_targets=["w3.infra"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.certify", "Compliance score vs Org Profile", 5, ["g.tests", "g.security", "g.infra_policy"],
+                   "certify"))
+    last = _release_tail(n, ["g.certify"], intake, stack, org, env, keys, numbered=False)
+    n.append(NodeSpec("w6.evidence", "Evidence pack and handover", 6, "docs", "tech-writer", "agent", [last],
                       lane_owns(stack, "docs"), "Write README, runbook and the compliance evidence summary.",
                       tier="cheap"))
     n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["w6.evidence"], "finalize", version="1.0.0"))
     return n
 
 
-def compile_graph(intake: Intake, stack: dict[str, Any], org: dict[str, Any], change_id: str = "c1") -> list[NodeSpec]:
+def compile_graph(
+    intake: Intake, stack: dict[str, Any], org: dict[str, Any], change_id: str = "c1",
+    guardrails: dict[str, Any] | None = None, cloud: dict[str, Any] | None = None,
+) -> list[NodeSpec]:
+    from ..intake import slugify
+
+    env = {
+        "guardrails": guardrails or {},
+        "cloud": cloud or {"id": "local", "name": "This computer (Docker Compose)", "default_region": "local"},
+        "slug": slugify(intake.name),
+    }
     if intake.door == "new":
-        nodes = _graph_new(intake, stack, org)
+        nodes = _graph_new(intake, stack, org, env)
     elif intake.door == "change":
-        nodes = _graph_change(intake, stack, org, change_id)
+        nodes = _graph_change(intake, stack, org, change_id, env)
     else:
-        nodes = _graph_adopt(intake, stack, org)
+        nodes = _graph_adopt(intake, stack, org, env)
+    if intake.autonomy == "L0":
+        nodes = _signoff_every_task(nodes)
     validate(nodes)
     return nodes
 

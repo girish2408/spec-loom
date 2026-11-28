@@ -1,0 +1,13 @@
+id: local
+name: This computer (Docker Compose)
+description: Runs the product on the machine running SpecLoom. No cloud account needed.
+default_region: local
+credentials: []
+cli: docker
+deploy: |
+  Run `docker compose up -d --build` from the product root. Map the web app to host port 8080 and the API to 8081
+  (avoid 3000/8000 which SpecLoom uses). Write deploy/outputs.json with web_url http://localhost:8080 and
+  api_url http://localhost:8081/health.
+verify: "docker compose ps --status running --quiet"
+url_host_rewrite: host.docker.internal   # the API container reaches host ports through this name
+state_backend: No infrastructure state is needed for the local target.

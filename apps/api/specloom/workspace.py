@@ -24,12 +24,23 @@ PRODUCT_GITIGNORE = """node_modules/
 .venv/
 __pycache__/
 .env
+.env.*
+!.env.example
 dist/
 build/
 .next/
 coverage/
 *.log
+# infrastructure state and variables can contain secrets — keep them in the remote state backend
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+!*.tfvars.example
+crash.log
 """
+
+FORBIDDEN_TRACKED = ["*.tfstate", "*.tfstate.*", ".terraform/*", "*.tfvars", ".env", ".env.*"]
 
 
 class WorkspaceError(ValueError):
@@ -182,3 +193,114 @@ def read_product_file(path: Path, rel: str, limit: int = 200_000) -> str:
     if not target.is_file():
         raise WorkspaceError("File not found")
     return target.read_text(encoding="utf-8", errors="replace")[:limit]
+
+
+# ---------------------------------------------------------------- worktree per task (enterprise.md §3)
+
+
+def _safe(key: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "-" for c in key)[:60]
+
+
+def create_worktree(product_dir: Path, key: str, base_ref: str) -> tuple[Path, str]:
+    """A private working copy for one task, branched from `base_ref` (usually main, or the change branch)."""
+    root = workspace_root() / ".worktrees" / product_dir.name
+    root.mkdir(parents=True, exist_ok=True)
+    branch = f"task/{_safe(key)}"
+    path = root / f"{_safe(key)}-{os.getpid()}-{len(list(root.iterdir()))}"
+    git(product_dir, "worktree", "prune", check=False)
+    git(product_dir, "worktree", "add", "-B", branch, str(path), base_ref)
+    return path, branch
+
+
+def remove_worktree(product_dir: Path, path: Path, branch: str) -> None:
+    git(product_dir, "worktree", "remove", "--force", str(path), check=False)
+    if path.exists():
+        shutil.rmtree(path, ignore_errors=True)
+    git(product_dir, "branch", "-D", branch, check=False)
+
+
+def _owned(rel: str, owns: list[str]) -> bool:
+    import fnmatch
+
+    return any(rel == p or fnmatch.fnmatch(rel, p) for p in owns)
+
+
+def changed_files(path: Path) -> list[str]:
+    out = git(path, "status", "--porcelain", "--untracked-files=all", check=False).stdout
+    files = []
+    for line in out.splitlines():
+        rel = line[3:].strip().strip('"')
+        files.append(rel.split(" -> ", 1)[1] if " -> " in rel else rel)
+    return [f for f in files if f]
+
+
+def commit_worktree(path: Path, owns: list[str], message: str) -> tuple[bool, list[str]]:
+    """Commit only owned paths in the task's worktree; drop everything else. Returns (committed, dropped)."""
+    changed = changed_files(path)
+    dropped = [f for f in changed if not _owned(f, owns)]
+    for rel in dropped:
+        tracked = git(path, "ls-files", "--error-unmatch", "--", rel, check=False).returncode == 0
+        if tracked:
+            git(path, "checkout", "--", rel, check=False)
+        else:
+            target = (path / rel).resolve()
+            if path.resolve() in target.parents and target.is_file():
+                target.unlink()
+    keep = [f for f in changed if f not in dropped]
+    if not keep:
+        return False, dropped
+    git(path, "add", "-A", "--", *keep)
+    git(path, "commit", "-m", message)
+    return True, dropped
+
+
+def merge_task_branch(product_dir: Path, branch: str, target: str) -> list[str]:
+    """Merge a finished task branch into the run's branch. Returns conflicting files ([] on success)."""
+    current = git(product_dir, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if current != target:
+        git(product_dir, "checkout", target)
+    result = git(product_dir, "merge", "--no-ff", "--no-edit", "-m", f"merge {branch}", branch, check=False)
+    if result.returncode == 0:
+        return []
+    conflicts = git(product_dir, "diff", "--name-only", "--diff-filter=U", check=False).stdout.split()
+    git(product_dir, "merge", "--abort", check=False)
+    return conflicts or ["(merge failed: " + (result.stderr or result.stdout).strip()[:300] + ")"]
+
+
+async def finish_task(product_dir: Path, wt: Path, branch: str, target: str, owns: list[str],
+                      message: str) -> tuple[bool, list[str], list[str]]:
+    """Commit owned paths in the worktree and merge into `target` under the merge lock.
+
+    Returns (merged_something, dropped_files, conflicts)."""
+    async with _commit_lock:
+        committed, dropped = await asyncio.to_thread(commit_worktree, wt, owns, message)
+        if not committed:
+            return False, dropped, []
+        conflicts = await asyncio.to_thread(merge_task_branch, product_dir, branch, target)
+        return not conflicts, dropped, conflicts
+
+
+def tracked_forbidden(product_dir: Path) -> list[str]:
+    import fnmatch
+
+    files = git(product_dir, "ls-files", check=False).stdout.splitlines()
+    return [f for f in files if any(fnmatch.fnmatch(f, p) or fnmatch.fnmatch(f.split("/")[-1], p)
+                                    for p in FORBIDDEN_TRACKED) and not f.endswith(".example")]
+
+
+def head(product_dir: Path, ref: str = "HEAD") -> str:
+    return git(product_dir, "rev-parse", ref, check=False).stdout.strip()
+
+
+def diff_stat(product_dir: Path, base: str | None, ref: str) -> list[dict[str, str]]:
+    if not base:
+        base = git(product_dir, "rev-list", "--max-parents=0", ref, check=False).stdout.strip().splitlines()[:1]
+        base = base[0] if base else ref
+    out = git(product_dir, "diff", "--numstat", f"{base}..{ref}", check=False).stdout
+    rows = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            rows.append({"added": parts[0], "removed": parts[1], "file": parts[2]})
+    return rows

@@ -6,8 +6,33 @@ export type Meta = {
   workspace_root: string;
   sources_root: string | null;
   max_parallel: number;
+  auth_mode: "none" | "token" | "proxy";
+  embedded_worker: boolean;
+  worker_online: boolean;
+  sandbox: { mode: string; secure: boolean; image?: string };
+  webhook: boolean;
   harnesses: Harness[];
+  clouds: CloudReady[];
 };
+export type Me = { subject: string; roles: string[]; mode: string };
+export type CloudReady = {
+  id: string;
+  name: string;
+  ready: boolean;
+  missing_env: string[];
+  missing_cli: string[];
+  note: string;
+  default_region: string;
+};
+export type EnvDeployment = {
+  urls: Record<string, string>;
+  resources: string[];
+  mobile_builds: string[];
+  release: string | null;
+  destroyed: boolean;
+  simulated: boolean;
+};
+export type Deployment = { deployed: boolean; environments: Record<string, EnvDeployment>; releases: string[] };
 export type Stack = { id: string; name: string; description: string; layers: Record<string, Record<string, string>> };
 export type Guardrail = {
   id: string;
@@ -47,6 +72,9 @@ export type RunNode = {
   attempts: number;
   cost_usd: number;
   summary: string;
+  task_no: string | null;
+  task_loops: number;
+  gate_loops: number;
   started_at: string | null;
   finished_at: string | null;
 };
@@ -65,6 +93,9 @@ export type Run = {
   started_at: string | null;
   finished_at: string | null;
   active?: boolean;
+  kind?: "delivery" | "ops";
+  cost_estimated?: boolean;
+  created_by?: string | null;
 };
 export type Project = {
   id: number;
@@ -79,29 +110,71 @@ export type Project = {
   created_at: string;
   runs?: Run[];
 };
+export type Evidence = {
+  base?: string | null;
+  head?: string;
+  files?: { file: string; added: string; removed: string }[];
+  spec_files?: string[];
+  gates?: Record<string, string>;
+  spent_usd?: number;
+};
 export type Approval = {
   id: number;
   node_key: string;
   title: string;
   approver_role: string;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "changes_requested" | "rejected";
   comment: string | null;
+  round: number;
+  decided_by: string | null;
+  evidence: Evidence;
 };
 export type RunDetail = { run: Run; project: Project; nodes: RunNode[]; approvals: Approval[] };
 export type LogEvent = { seq: number; node_key: string | null; level: string; message: string; created_at: string };
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  status?: number;
+}
+
+const TOKEN_KEY = "specloom.token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string | null) {
+  try {
+    if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+    else window.sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable: token lives only for this page */
+  }
+}
+
+export function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers || {}) },
       cache: "no-store",
     });
   } catch {
     throw new ApiError(`Cannot reach the SpecLoom API at ${API_URL}. Is it running?`);
+  }
+  if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/signin")) {
+    window.location.href = `/signin?next=${encodeURIComponent(window.location.pathname)}`;
   }
   if (!res.ok) {
     let detail = res.statusText;
@@ -111,7 +184,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* not json */
     }
-    throw new ApiError(detail);
+    const err = new ApiError(detail);
+    err.status = res.status;
+    throw err;
   }
   const type = res.headers.get("content-type") || "";
   return (type.includes("application/json") ? res.json() : res.text()) as Promise<T>;
@@ -130,4 +205,45 @@ export function money(n: number): string {
 export function when(iso: string | null): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString();
+}
+
+/** Server-sent events over fetch, so the Authorization header can be sent (EventSource cannot). */
+export function streamEvents(path: string, onEvent: (data: string) => void): () => void {
+  const controller = new AbortController();
+  (async () => {
+    while (!controller.signal.aborted) {
+      try {
+        const res = await fetch(`${API_URL}${path}`, {
+          headers: authHeaders(),
+          credentials: "include",
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) throw new Error(String(res.status));
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, "\n");
+          let idx;
+          while ((idx = buffer.indexOf("\n\n")) >= 0) {
+            const chunk = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            const isLog = chunk.split("\n").some((l) => l.startsWith("event: log"));
+            const data = chunk
+              .split("\n")
+              .filter((l) => l.startsWith("data:"))
+              .map((l) => l.slice(5).trim())
+              .join("\n");
+            if (isLog && data) onEvent(data);
+          }
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  })();
+  return () => controller.abort();
 }

@@ -21,7 +21,9 @@ const PLATFORMS = [
   ["desktop", "Desktop"],
 ] as const;
 const LANES = ["backend", "web", "mobile", "infra"];
+const CLOUD_ICON: Record<string, string> = { local: "💻", railway: "🚄", azure: "🔷", aws: "🟧", gcp: "🟦" };
 const AUTONOMY = [
+  ["L0", "Sign off every task"],
   ["L1", "Approve every wave"],
   ["L2", "Approve spec + release"],
   ["L3", "No approvals"],
@@ -49,6 +51,10 @@ export default function NewProject() {
   const [autonomy, setAutonomy] = useState("L2");
   const [harness, setHarness] = useState("simulated");
   const [budget, setBudget] = useState(300);
+  const [deployTarget, setDeployTarget] = useState("local");
+  const [region, setRegion] = useState("");
+  const [guidelines, setGuidelines] = useState("");
+  const [guidelinesName, setGuidelinesName] = useState<string | null>(null);
   const [target, setTarget] = useState("");
   const [targetMode, setTargetMode] = useState<"workspace" | "git">("workspace");
   const [changeType, setChangeType] = useState<"bug" | "feature">("bug");
@@ -92,6 +98,10 @@ export default function NewProject() {
     autonomy,
     harness,
     budget_usd: budget,
+    deploy_target: deployTarget,
+    region: region.trim() || null,
+    guidelines_text: guidelines,
+    guidelines_name: guidelinesName,
     ...(door === "change"
       ? { target_product: target.trim(), change_type: changeType, affected_lanes: lanes }
       : {}),
@@ -132,6 +142,21 @@ export default function NewProject() {
     set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   const selectedHarness = meta?.harnesses.find((h) => h.id === harness);
+  const cloud = meta?.clouds.find((c) => c.id === deployTarget);
+
+  function onGuidelinesFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 60000) {
+      setError("Guidelines file is larger than 60 KB. Paste the relevant sections instead.");
+      return;
+    }
+    file.text().then((text) => {
+      setGuidelines(text);
+      setGuidelinesName(file.name);
+    });
+    e.target.value = "";
+  }
   const org = packs?.org_profiles.find((o) => o.id === orgProfile);
   const caps = [
     budget,
@@ -328,48 +353,59 @@ export default function NewProject() {
           </div>
 
           <div className="card stack">
-            <h2>Rules & engine</h2>
-            <label className="field">
-              <span>Org Profile</span>
-              <select value={orgProfile} onChange={(e) => setOrgProfile(e.target.value)}>
-                {packs?.org_profiles.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>Company standard stack</span>
-              <select value={stack} onChange={(e) => setStack(e.target.value)}>
-                {packs?.stacks.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <small>{packs?.stacks.find((s) => s.id === stack)?.description}</small>
-            </label>
-            <label className="field">
-              <span>Guardrail pack (infra + security rules)</span>
-              <select value={guardrails} onChange={(e) => setGuardrails(e.target.value)}>
-                {packs?.guardrails.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <h2>Where it runs &amp; your rules</h2>
             <div className="field">
-              <span style={{ fontWeight: 600, fontSize: "0.88rem" }}>Autonomy</span>
+              <span style={{ fontWeight: 600, fontSize: "0.88rem" }}>Deploy to</span>
               <div className="choices" style={{ marginTop: "0.3rem" }}>
-                {AUTONOMY.map(([id, label]) => (
-                  <button key={id} className={`choice ${autonomy === id ? "on" : ""}`} onClick={() => setAutonomy(id)}>
-                    <b>{id}</b>
-                    {label}
+                {meta?.clouds.map((c) => (
+                  <button key={c.id} className={`choice ${deployTarget === c.id ? "on" : ""}`} onClick={() => setDeployTarget(c.id)}>
+                    <b>{CLOUD_ICON[c.id] || "☁"} {c.name}</b>
+                    <span className={`badge ${c.ready ? "passed" : harness === "simulated" ? "" : "failed"}`} style={{ marginTop: 4 }}>
+                      {c.ready ? "ready" : harness === "simulated" ? "demo only" : "not ready"}
+                    </span>
                   </button>
                 ))}
               </div>
+              {cloud && !cloud.ready && harness !== "simulated" && (
+                <div className="alert alert-warn small" style={{ marginTop: "0.5rem" }}>
+                  {cloud.note}. Ask your admin, or pick “This computer” to try it locally.
+                </div>
+              )}
+            </div>
+            {deployTarget !== "local" && (
+              <label className="field">
+                <span>Region (optional)</span>
+                <input type="text" value={region} onChange={(e) => setRegion(e.target.value.toLowerCase())} placeholder={cloud?.default_region || "e.g. uaenorth"} />
+                <small>Leave empty: the first region your guidelines allow, else {cloud?.default_region}.</small>
+              </label>
+            )}
+            <label className="field">
+              <span>Your infra &amp; security guidelines (optional)</span>
+              <textarea
+                value={guidelines}
+                onChange={(e) => {
+                  setGuidelines(e.target.value);
+                  setGuidelinesName(null);
+                }}
+                placeholder={"Paste your company's cloud, infrastructure and security rules here, e.g.\n- Only uaenorth / uaecentral\n- No public IPs on VMs\n- Tag owner and cost-center\n- Secrets only in Key Vault"}
+                style={{ minHeight: 140 }}
+              />
+              <small>
+                {guidelines.trim()
+                  ? `${guidelinesName ? guidelinesName + " · " : ""}${guidelines.length.toLocaleString()} characters. Task T00 turns these into enforceable checks.`
+                  : "Empty = your Org Profile's default guardrail pack applies."}
+              </small>
+            </label>
+            <div className="row">
+              <label className="btn" style={{ cursor: "pointer" }}>
+                ⤒ Upload .md / .txt
+                <input type="file" accept=".md,.markdown,.txt,.yaml,.yml" hidden onChange={onGuidelinesFile} />
+              </label>
+              {guidelines && (
+                <button className="btn" onClick={() => { setGuidelines(""); setGuidelinesName(null); }}>
+                  Clear
+                </button>
+              )}
             </div>
             <label className="field">
               <span>AI harness</span>
@@ -381,13 +417,62 @@ export default function NewProject() {
                   </option>
                 ))}
               </select>
-              <small>{selectedHarness?.note}. Start with Simulated to learn the workflow at no cost.</small>
+              <small>{selectedHarness?.note}. Simulated shows the whole flow for free; a real harness builds and deploys for real.</small>
             </label>
-            <label className="field">
-              <span>Budget (USD)</span>
-              <input type="number" min={1} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
-              <small>The lowest of this, the Org Profile and the guardrail pack budget is enforced.</small>
-            </label>
+
+            <details>
+              <summary style={{ cursor: "pointer", fontWeight: 600 }}>Advanced (optional — defaults come from your Org Profile)</summary>
+              <div className="stack" style={{ marginTop: "0.75rem" }}>
+                <label className="field">
+                  <span>Org Profile</span>
+                  <select value={orgProfile} onChange={(e) => setOrgProfile(e.target.value)}>
+                    {packs?.org_profiles.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Company standard stack</span>
+                  <select value={stack} onChange={(e) => setStack(e.target.value)}>
+                    {packs?.stacks.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                  <small>{packs?.stacks.find((st) => st.id === stack)?.description}</small>
+                </label>
+                <label className="field">
+                  <span>Base guardrail pack</span>
+                  <select value={guardrails} onChange={(e) => setGuardrails(e.target.value)}>
+                    {packs?.guardrails.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                  <small>Your pasted guidelines are added on top of this pack.</small>
+                </label>
+                <div className="field">
+                  <span style={{ fontWeight: 600, fontSize: "0.88rem" }}>Autonomy</span>
+                  <div className="choices" style={{ marginTop: "0.3rem" }}>
+                    {AUTONOMY.map(([id, label]) => (
+                      <button key={id} className={`choice ${autonomy === id ? "on" : ""}`} onClick={() => setAutonomy(id)}>
+                        <b>{id}</b>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="field">
+                  <span>Budget (USD)</span>
+                  <input type="number" min={1} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
+                  <small>The lowest of this, the Org Profile and the guardrail pack budget is enforced.</small>
+                </label>
+              </div>
+            </details>
           </div>
 
           <div className="row" style={{ gridColumn: "1 / -1" }}>
@@ -417,6 +502,8 @@ export default function NewProject() {
                 <tr><th>Stack</th><td>{packs?.stacks.find((s) => s.id === stack)?.name}</td></tr>
                 <tr><th>Guardrails</th><td>{packs?.guardrails.find((g) => g.id === guardrails)?.name}</td></tr>
                 <tr><th>Autonomy</th><td>{autonomy}</td></tr>
+                <tr><th>Deploy to</th><td>{cloud?.name}{region ? ` · ${region}` : ""}</td></tr>
+                <tr><th>Your guidelines</th><td>{guidelines.trim() ? `${guidelinesName || "Pasted text"} — becomes task T00 + checks` : "None — default guardrail pack"}</td></tr>
                 <tr><th>Harness</th><td>{selectedHarness?.label}</td></tr>
                 <tr><th>Budget cap</th><td>${Math.min(...caps)} <span className="small muted">(lowest of your budget, Org Profile and guardrail pack)</span></td></tr>
                 <tr><th>Output folder</th><td><code>{meta?.workspace_root}</code></td></tr>

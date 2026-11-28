@@ -1,24 +1,23 @@
-# SpecLoom API + runner
+# SpecLoom control plane (API) and worker share this image; they differ by command and by what is mounted/passed.
+#   API    : no model keys, no cloud keys, no Docker socket.
+#   Worker : holds credentials in its env and the Docker socket; launches one sandbox container per task.
 FROM python:3.12-slim
 
-ARG INSTALL_HARNESS_CLIS=true
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ARG DOCKER_VERSION=27.3.1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 SPECLOOM_IN_DOCKER=1
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl \
- && if [ "$INSTALL_HARNESS_CLIS" = "true" ]; then \
-      curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-      && apt-get install -y --no-install-recommends nodejs \
-      && npm install -g @anthropic-ai/claude-code @openai/codex \
-      && npm cache clean --force; \
-    fi \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && ARCH="$(dpkg --print-architecture)"; case "$ARCH" in amd64) D=x86_64;; arm64) D=aarch64;; esac; \
+    curl -fsSL "https://download.docker.com/linux/static/stable/${D}/docker-${DOCKER_VERSION}.tgz" \
+    | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
 
 RUN useradd --create-home --uid 10001 specloom
 WORKDIR /app
 COPY pyproject.toml ./
 COPY specloom ./specloom
-RUN pip install .
+RUN pip install ".[otel]"
 
 USER specloom
 RUN git config --global --add safe.directory '*'

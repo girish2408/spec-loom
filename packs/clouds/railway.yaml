@@ -1,0 +1,13 @@
+id: railway
+name: Railway
+description: Fastest managed hosting. One service per app plus managed Postgres.
+default_region: us-west2
+credentials: [RAILWAY_TOKEN]
+cli: railway
+deploy: |
+  Use the Railway CLI with RAILWAY_TOKEN (project token). Create or link a project named after the product slug,
+  add a PostgreSQL plugin, deploy the API and web as separate services with `railway up --service <name> --detach`,
+  generate public domains, and set environment variables (never print secret values). Write deploy/outputs.json
+  with the public web_url and api_url and the list of services as resources.
+verify: "railway status"
+state_backend: Railway keeps service state; no infrastructure state file is needed.

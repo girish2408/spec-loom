@@ -1,53 +1,91 @@
-"""SpecLoom HTTP API."""
+"""SpecLoom HTTP API — the control plane (enterprise.md §1).
+
+The API never runs tasks or product code and never holds model or cloud credentials. It validates requests,
+enforces roles, writes commands for the worker and serves state.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, packs, service, workspace
+from . import __version__, audit, packs, service, workspace
+from .auth import Principal, auth_mode, hash_token, new_token, principal, require
 from .config import get_settings
 from .db import init_engine, session_scope
-from .harness import list_harnesses
 from .intake import Intake, review
-from .models import Approval, Event, Project, Run
-from .runner import emit_event, manager
+from .models import ApiToken, Approval, Event, Node, Project, Run
+from .worker import enqueue, run_worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("specloom.api")
+
+
+def embedded_worker() -> bool:
+    return os.environ.get("SPECLOOM_EMBEDDED_WORKER", "1") == "1"
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     init_engine()
-    recovered = manager.recover_interrupted()
-    if recovered:
-        logging.getLogger("specloom").warning("%s run(s) marked interrupted after restart", recovered)
+    auth_mode()  # fail fast on a bad setting
+    stop = asyncio.Event()
+    task = asyncio.create_task(run_worker(stop)) if embedded_worker() else None
+    if task:
+        log.warning("Embedded worker enabled: tasks run inside the API process (development mode)")
     yield
-    await manager.shutdown()
+    stop.set()
+    if task:
+        await task
 
 
 app = FastAPI(title="SpecLoom API", version=__version__, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
+    allow_credentials=True,  # SSO session cookies when the portal and API share the proxy
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
-# ---------------------------------------------------------------- meta & packs
+
+class StripApiPrefix:
+    """Behind the SSO proxy the API is reached at /api/...; serve the same routes there."""
+
+    def __init__(self, inner) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and scope.get("path", "").startswith("/api/"):
+            scope = dict(scope)
+            scope["path"] = scope["path"][4:]
+            scope["raw_path"] = scope["path"].encode()
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(StripApiPrefix)
+
+viewer = require("viewer")
+requester = require("requester")
+admin = require("admin")
+
+
+# ---------------------------------------------------------------- identity
 
 
 @app.get("/health")
@@ -55,29 +93,85 @@ def health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
+@app.get("/auth/me")
+def me(request: Request) -> dict:
+    who = principal(request)
+    return {"subject": who.subject, "roles": sorted(who.roles), "mode": who.mode}
+
+
+class TokenRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    subject: str = Field(min_length=2, max_length=200)
+    roles: list[str] = Field(min_length=1)
+
+
+@app.post("/auth/tokens", status_code=201)
+def create_token(body: TokenRequest, who: Principal = Depends(admin)) -> dict:
+    token = new_token()
+    with session_scope() as s:
+        row = ApiToken(name=body.name, subject=body.subject, roles=sorted(set(body.roles)),
+                       token_hash=hash_token(token), created_by=who.subject)
+        s.add(row)
+        s.flush()
+        token_id = row.id
+    audit.record(who.subject, "token.create", f"token:{token_id}", {"subject": body.subject, "roles": body.roles})
+    return {"id": token_id, "token": token, "note": "Shown once. Store it in a password manager."}
+
+
+@app.get("/auth/tokens")
+def list_tokens(_: Principal = Depends(admin)) -> list[dict]:
+    with session_scope() as s:
+        return [{"id": t.id, "name": t.name, "subject": t.subject, "roles": t.roles, "created_by": t.created_by,
+                 "created_at": t.created_at.isoformat(),
+                 "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
+                 "revoked": t.revoked_at is not None} for t in s.scalars(select(ApiToken).order_by(ApiToken.id))]
+
+
+@app.post("/auth/tokens/{token_id}/revoke")
+def revoke_token(token_id: int, who: Principal = Depends(admin)) -> dict:
+    with session_scope() as s:
+        row = s.get(ApiToken, token_id)
+        if row is None:
+            raise HTTPException(404, "Token not found")
+        row.revoked_at = datetime.now(UTC)
+    audit.record(who.subject, "token.revoke", f"token:{token_id}")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- meta & packs
+
+
 @app.get("/meta")
-def meta() -> dict:
+def meta(_: Principal = Depends(viewer)) -> dict:
     settings = get_settings()
+    caps = service.capabilities()
     return {
         "version": __version__,
         "workspace_root": str(settings.workspace_root),
         "sources_root": str(settings.sources_root) if settings.sources_root else None,
         "max_parallel": settings.max_parallel,
-        "harnesses": list_harnesses(),
+        "auth_mode": auth_mode(),
+        "embedded_worker": embedded_worker(),
+        "worker_online": caps.get("worker_online", False),
+        "sandbox": caps.get("sandbox", {"mode": "unknown", "secure": False}),
+        "webhook": caps.get("webhook", False),
+        "harnesses": caps.get("harnesses", []),
+        "clouds": caps.get("clouds", []),
     }
 
 
 @app.get("/packs")
-def list_packs() -> dict:
+def list_packs(_: Principal = Depends(viewer)) -> dict:
     return {
         "stacks": packs.list_stacks(),
         "guardrails": packs.list_guardrails(),
         "org_profiles": packs.list_org_profiles(),
+        "clouds": packs.list_clouds(),
     }
 
 
 @app.get("/packs/guardrails/{pack_id}")
-def guardrail_detail(pack_id: str) -> dict:
+def guardrail_detail(pack_id: str, _: Principal = Depends(viewer)) -> dict:
     try:
         return packs.get_guardrails(pack_id)
     except packs.PackError as exc:
@@ -85,7 +179,7 @@ def guardrail_detail(pack_id: str) -> dict:
 
 
 @app.get("/workspace")
-def workspace_listing() -> dict:
+def workspace_listing(_: Principal = Depends(viewer)) -> dict:
     return {"products": workspace.list_products(), "sources": workspace.list_sources()}
 
 
@@ -97,7 +191,7 @@ def _validation_message(exc: ValidationError) -> str:
 
 
 @app.post("/intake/review")
-async def intake_review(request: Request) -> dict:
+async def intake_review(request: Request, _: Principal = Depends(requester)) -> dict:
     try:
         intake = Intake.model_validate(await request.json())
     except ValidationError as exc:
@@ -106,20 +200,19 @@ async def intake_review(request: Request) -> dict:
 
 
 @app.post("/projects", status_code=201)
-async def create_project(request: Request) -> dict:
+async def create_project(request: Request, who: Principal = Depends(requester)) -> dict:
     try:
         intake = Intake.model_validate(await request.json())
     except ValidationError as exc:
         raise HTTPException(422, _validation_message(exc)) from exc
     try:
-        result = await asyncio.to_thread(service.create_project, intake)
+        return await asyncio.to_thread(service.create_project, intake, who.subject)
     except service.ServiceError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return result
 
 
 @app.get("/projects")
-def projects() -> list[dict]:
+def projects(_: Principal = Depends(viewer)) -> list[dict]:
     with session_scope() as s:
         out = []
         for p in s.scalars(select(Project).order_by(Project.id.desc())):
@@ -132,11 +225,10 @@ def projects() -> list[dict]:
 
 
 @app.get("/runs/{run_id}")
-def run_detail(run_id: int) -> dict:
+def run_detail(run_id: int, _: Principal = Depends(viewer)) -> dict:
     detail = service.get_run_detail(run_id)
     if detail is None:
         raise HTTPException(404, "Run not found")
-    detail["run"]["active"] = manager.is_active(run_id)
     return detail
 
 
@@ -145,37 +237,45 @@ class RunAction(BaseModel):
 
 
 @app.post("/runs/{run_id}/actions")
-async def run_action(run_id: int, body: RunAction) -> dict:
+def run_action(run_id: int, body: RunAction, who: Principal = Depends(requester)) -> dict:
     detail = service.get_run_detail(run_id)
     if detail is None:
         raise HTTPException(404, "Run not found")
-    status = detail["run"]["status"]
-    if body.action == "start":
-        if status not in ("draft",):
-            raise HTTPException(409, f"Run is {status}; use resume")
-        manager.start(run_id)
-    elif body.action == "resume":
-        if status not in ("paused", "failed", "interrupted", "cancelled"):
-            raise HTTPException(409, f"Run is {status}; nothing to resume")
-        manager.resume(run_id)
-    elif body.action == "pause":
-        if not manager.is_active(run_id):
-            raise HTTPException(409, "Run is not active")
-        manager.pause(run_id)
-    elif body.action == "cancel":
-        if manager.is_active(run_id):
-            manager.cancel(run_id)
-        else:
-            with session_scope() as s:
-                run = s.get(Run, run_id)
-                assert run is not None
-                run.status = "cancelled"
-            emit_event(run_id, "Run cancelled")
-    return {"ok": True}
+    status, active = detail["run"]["status"], detail["run"]["active"]
+    if body.action == "start" and status != "draft":
+        raise HTTPException(409, f"Run is {status}; use resume")
+    if body.action == "resume" and status not in ("paused", "failed", "interrupted", "cancelled"):
+        raise HTTPException(409, f"Run is {status}; nothing to resume")
+    if body.action == "pause" and not active:
+        raise HTTPException(409, "Run is not active")
+    if body.action == "cancel" and status in ("passed", "failed", "cancelled"):
+        raise HTTPException(409, f"Run is already {status}")
+    enqueue(run_id, body.action, who.subject)
+    audit.record(who.subject, f"run.{body.action}", f"run:{run_id}")
+    return {"ok": True, "queued": True}
+
+
+class OpsRequest(BaseModel):
+    op: Literal["rollback", "destroy"]
+    environment: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")
+    tag: str | None = Field(default=None, max_length=60, pattern=r"^v[0-9][\w.\-]*$")
+
+
+@app.post("/runs/{run_id}/ops", status_code=201)
+def run_ops(run_id: int, body: OpsRequest, request: Request) -> dict:
+    who = principal(request)
+    if not who.has("release-manager"):
+        raise HTTPException(403, "Rollback and destroy need the 'release-manager' or 'admin' role")
+    try:
+        result = service.create_ops_run(run_id, body.op, body.environment, body.tag, who.subject)
+    except service.ServiceError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    enqueue(result["run_id"], "start", who.subject)
+    return result
 
 
 @app.get("/runs/{run_id}/dot", response_class=PlainTextResponse)
-def run_dot(run_id: int) -> str:
+def run_dot(run_id: int, _: Principal = Depends(viewer)) -> str:
     with session_scope() as s:
         run = s.get(Run, run_id)
         if run is None:
@@ -184,7 +284,8 @@ def run_dot(run_id: int) -> str:
 
 
 @app.get("/runs/{run_id}/events/list")
-def events_list(run_id: int, after: int = 0, limit: int = Query(500, le=2000)) -> list[dict]:
+def events_list(run_id: int, after: int = 0, limit: int = Query(500, le=2000),
+                _: Principal = Depends(viewer)) -> list[dict]:
     return _events(run_id, after, limit)
 
 
@@ -201,7 +302,8 @@ def _events(run_id: int, after: int, limit: int = 500) -> list[dict]:
 
 
 @app.get("/runs/{run_id}/events")
-async def events_stream(run_id: int, request: Request, after: int = 0) -> EventSourceResponse:
+async def events_stream(run_id: int, request: Request, after: int = 0,
+                        _: Principal = Depends(viewer)) -> EventSourceResponse:
     async def gen():
         last = after
         idle = 0
@@ -209,36 +311,46 @@ async def events_stream(run_id: int, request: Request, after: int = 0) -> EventS
             batch = await asyncio.to_thread(_events, run_id, last, 200)
             for ev in batch:
                 last = ev["seq"]
-                yield {"event": "log", "id": str(ev["seq"]), "data": _json(ev)}
-            if batch:
-                idle = 0
-            else:
-                idle += 1
-                if idle % 20 == 0:
-                    yield {"event": "ping", "data": "{}"}
+                yield {"event": "log", "id": str(ev["seq"]), "data": json.dumps(ev, ensure_ascii=False)}
+            idle = 0 if batch else idle + 1
+            if idle and idle % 20 == 0:
+                yield {"event": "ping", "data": "{}"}
             await asyncio.sleep(0.7)
 
     return EventSourceResponse(gen())
 
 
-def _json(obj: dict) -> str:
-    import json
-
-    return json.dumps(obj, ensure_ascii=False)
-
-
 @app.get("/runs/{run_id}/files")
-def run_files(run_id: int) -> dict:
+def run_files(run_id: int, _: Principal = Depends(viewer)) -> dict:
     path = _product_path(run_id)
     return {"workspace_path": str(path), "files": workspace.list_spec_files(path)}
 
 
 @app.get("/runs/{run_id}/file", response_class=PlainTextResponse)
-def run_file(run_id: int, path: str) -> str:
+def run_file(run_id: int, path: str, _: Principal = Depends(viewer)) -> str:
     try:
         return workspace.read_product_file(_product_path(run_id), path)
     except workspace.WorkspaceError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/runs/{run_id}/deployment")
+def run_deployment(run_id: int, _: Principal = Depends(viewer)) -> dict:
+    from .runner.gates import output_urls, read_outputs
+
+    product = _product_path(run_id)
+    folder = product / "deploy"
+    envs: dict[str, dict] = {}
+    if folder.exists():
+        for child in sorted(p for p in folder.iterdir() if p.is_dir()):
+            outputs = read_outputs(product, child.name)
+            if outputs:
+                envs[child.name] = {"urls": output_urls(outputs), "resources": outputs.get("resources", []),
+                                    "mobile_builds": outputs.get("mobile_builds", []),
+                                    "release": outputs.get("release"), "destroyed": bool(outputs.get("destroyed")),
+                                    "simulated": bool(outputs.get("simulated"))}
+    tags = workspace.git(product, "tag", "--list", "v*", "--sort=-creatordate", check=False).stdout.split()
+    return {"deployed": bool(envs), "environments": envs, "releases": tags}
 
 
 def _product_path(run_id: int) -> Path:
@@ -251,34 +363,86 @@ def _product_path(run_id: int) -> Path:
         return Path(project.workspace_path)
 
 
-# ---------------------------------------------------------------- approvals
+# ---------------------------------------------------------------- approvals (reviews over time)
 
 
 class Decision(BaseModel):
-    decision: Literal["approved", "rejected"]
-    comment: str | None = Field(default=None, max_length=2000)
+    decision: Literal["approved", "changes_requested", "rejected"]
+    comment: str | None = Field(default=None, max_length=8000)
 
 
 @app.post("/approvals/{approval_id}")
-async def decide(approval_id: int, body: Decision) -> dict:
+def decide(approval_id: int, body: Decision, request: Request) -> dict:
+    who = principal(request)
+    if body.decision != "approved" and not (body.comment or "").strip():
+        raise HTTPException(422, "A comment is required when requesting changes or rejecting")
     with session_scope() as s:
         appr = s.get(Approval, approval_id)
         if appr is None:
             raise HTTPException(404, "Approval not found")
+        if not who.has(appr.approver_role):
+            raise HTTPException(403, f"Only '{appr.approver_role}' (or admin) can decide this approval")
         if appr.status != "pending":
             raise HTTPException(409, f"Already {appr.status}")
+        node = s.scalar(select(Node).where(Node.run_id == appr.run_id, Node.key == appr.node_key))
+        if body.decision == "changes_requested" and not (node and (node.params or {}).get("fix_targets")):
+            raise HTTPException(422, "This approval cannot send work back; approve or reject it")
         appr.status = body.decision
         appr.comment = body.comment
+        appr.decided_by = who.subject
         appr.decided_at = datetime.now(UTC)
         run_id, title = appr.run_id, appr.title
-    emit_event(run_id, f"{body.decision.capitalize()}: {title}{' — ' + body.comment if body.comment else ''}",
+    from .runner import emit_event
+
+    label = {"approved": "Approved", "changes_requested": "Changes requested", "rejected": "Rejected"}[body.decision]
+    emit_event(run_id, f"{label} by {who.subject}: {title}{' — ' + body.comment if body.comment else ''}",
                "info" if body.decision == "approved" else "warn")
-    if manager.is_active(run_id):
-        manager.notify(run_id)
-    else:
-        with session_scope() as s:
-            run = s.get(Run, run_id)
-            resumable = run is not None and run.status in ("waiting", "interrupted")
-        if resumable:
-            manager.start(run_id)
+    audit.record(who.subject, f"approval.{body.decision}", f"run:{run_id}",
+                 {"approval": approval_id, "title": title, "comment": body.comment})
+    enqueue(run_id, "wake", who.subject)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- audit & metrics
+
+
+@app.get("/audit")
+def audit_log(limit: int = Query(500, le=5000), _: Principal = Depends(admin)) -> list[dict]:
+    return audit.entries(limit)
+
+
+@app.get("/audit/verify")
+def audit_verify(_: Principal = Depends(admin)) -> dict:
+    return audit.verify()
+
+
+@app.get("/metrics", response_class=PlainTextResponse)
+def metrics(request: Request) -> str:
+    if os.environ.get("SPECLOOM_METRICS_PUBLIC") != "1":
+        principal(request)  # any signed-in identity
+    lines: list[str] = []
+
+    def metric(name: str, kind: str, help_text: str, samples: list[tuple[dict, float]]) -> None:
+        lines.append(f"# HELP specloom_{name} {help_text}")
+        lines.append(f"# TYPE specloom_{name} {kind}")
+        for labels, value in samples:
+            label = ",".join(f'{k}="{v}"' for k, v in labels.items())
+            lines.append(f"specloom_{name}{{{label}}} {value}" if label else f"specloom_{name} {value}")
+
+    with session_scope() as s:
+        runs = s.execute(select(Run.status, func.count()).group_by(Run.status)).all()
+        nodes = s.execute(select(Node.handler, Node.status, func.count()).group_by(Node.handler, Node.status)).all()
+        cost = s.scalar(select(func.coalesce(func.sum(Run.spent_usd), 0.0))) or 0.0
+        all_params = [n.params or {} for n in s.scalars(select(Node))]
+        waits = [((a.decided_at or a.created_at) - a.created_at).total_seconds()
+                 for a in s.scalars(select(Approval).where(Approval.decided_at.is_not(None)))]
+    metric("runs", "gauge", "Runs by status", [({"status": st}, c) for st, c in runs])
+    metric("tasks", "gauge", "Tasks by handler and status", [({"handler": h, "status": st}, c) for h, st, c in nodes])
+    metric("task_loops_total", "counter", "Agent task loops used",
+           [({}, sum(int(p.get("task_loops_used", 0)) for p in all_params))])
+    metric("fix_loops_total", "counter", "Gate fix loops and review loops used",
+           [({}, sum(int(p.get("loops_used", 0)) for p in all_params))])
+    metric("cost_usd_total", "counter", "Total spend across runs", [({}, round(float(cost), 4))])
+    metric("approval_wait_seconds_avg", "gauge", "Average time approvals waited",
+           [({}, round(sum(waits) / len(waits), 1) if waits else 0.0)])
+    return "\n".join(lines) + "\n"

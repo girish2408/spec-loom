@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Nav from "@/components/Nav";
+import TopBar from "@/components/TopBar";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -23,9 +24,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </div>
             </div>
             <Nav />
-            <div className="sidebar-foot">v0.1 · local runner</div>
+            <div className="sidebar-foot">v0.3 · enterprise preview</div>
           </aside>
-          <main className="main">{children}</main>
+          <main className="main">
+            <TopBar />
+            {children}
+          </main>
         </div>
       </body>
     </html>

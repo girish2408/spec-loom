@@ -23,8 +23,9 @@ def _compile(intake: Intake):
 def test_new_door_has_waves_lanes_and_parallel_build():
     nodes = _compile(_intake())
     keys = {n.key for n in nodes}
-    assert {"w0.clarify", "w1.prd", "g.analyze", "a.analyze", "g.freeze", "g.tests", "a.release", "g.done"} <= keys
-    builds = [n for n in nodes if n.wave == 3 and n.handler == "agent" and n.lane != "docs"]
+    assert {"t01.clarify", "t03.stories", "g.analyze", "a.analyze", "g.freeze", "t15.review", "g.review",
+            "g.trace", "g.tests", "a.release", "t17.deploy.local", "t18.perf", "g.done"} <= keys
+    builds = [n for n in nodes if n.key.startswith(("t12", "t13", "t14"))]
     # 4 features -> 2 chunks of <=3, across backend, web, mobile lanes
     assert {n.lane for n in builds} == {"backend", "web", "mobile"}
     assert len(builds) == 6
@@ -76,7 +77,15 @@ def test_dot_export():
     nodes = _compile(_intake())
     dot = to_dot(nodes, "ClinicQ", 300)
     assert dot.startswith("digraph specloom {")
-    assert '"w1.prd" -> "g.analyze";' in dot
+    assert '"t03.stories" -> "g.analyze";' in dot
+
+
+def test_new_door_is_a_19_task_spine():
+    nodes = _compile(_intake())
+    numbers = {n.params.get("task_no") or n.title.split(" · ")[0] for n in nodes if n.handler == "agent"}
+    assert numbers == {f"T{i:02d}" for i in range(1, 20)}
+    # every agent task carries its own acceptance contract
+    assert all(n.owns for n in nodes if n.handler == "agent")
 
 
 def test_intake_validation_messages():

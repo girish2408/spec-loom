@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import json
+import os
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+import yaml
 
 from .. import workspace
 from ..harness.base import Emit
@@ -90,7 +97,8 @@ async def _test_suite(ctx: GateContext, emit: Emit) -> GateResult:
         for line in out.splitlines()[-15:]:
             await emit("debug", f"[{lane}] {line}")
         if code != 0:
-            return GateResult(False, f"Tests failed in lane '{lane}' (exit {code})")
+            tail = "\n".join(out.splitlines()[-40:])
+            return GateResult(False, f"Tests failed in lane '{lane}' (exit {code}). Last output:\n{tail}")
         ran += 1
     if ran == 0:
         return GateResult(False, "No test commands could run (fails closed)")
@@ -121,6 +129,8 @@ def _scan(root: Path, rules: list[dict], exclude: list[str]) -> list[str]:
 async def _security_scan(ctx: GateContext, emit: Emit) -> GateResult:
     rules = ctx.guardrails.get("policy_rules", [])
     findings = await asyncio.to_thread(_scan, ctx.product_dir, rules, ctx.guardrails.get("policy_exclude", []))
+    findings += [f"tracked-secret-or-state: {f} must never be committed" for f in
+                 await asyncio.to_thread(workspace.tracked_forbidden, ctx.product_dir)]
     if shutil.which("gitleaks"):
         code, out = await _sh("gitleaks detect --no-banner --redact -s .", ctx.product_dir)
         if code not in (0,):
@@ -130,7 +140,8 @@ async def _security_scan(ctx: GateContext, emit: Emit) -> GateResult:
     for finding in findings[:20]:
         await emit("error", finding)
     if findings:
-        return GateResult(False, f"{len(findings)} policy finding(s)")
+        detail = "\n".join(f"- {f}" for f in findings[:30])
+        return GateResult(False, f"{len(findings)} policy finding(s) (rule: file):\n{detail}")
     await emit("info", f"{len(rules)} policy rule(s) checked, no findings")
     return GateResult(True, "No security or policy findings")
 
@@ -222,22 +233,306 @@ async def _finalize(ctx: GateContext, emit: Emit) -> GateResult:
     return GateResult(True, f"Released spec v{new}")
 
 
+async def _review_verdict(ctx: GateContext, emit: Emit) -> GateResult:
+    reviews = sorted((ctx.product_dir / SPEC / "reviews").glob("*.md"))
+    if not reviews:
+        return GateResult(False, "No code review files in docs/spec/reviews/ (fails closed)")
+    blocking = []
+    for path in reviews:
+        text = path.read_text("utf-8", errors="replace")
+        verdicts = re.findall(r"^\s*\**verdict\**\s*:\s*\**\s*(approved|changes requested)", text, re.I | re.M)
+        if not verdicts or verdicts[-1].lower() != "approved":
+            blocking.append(f"## {path.name}\n{text[-2500:]}")
+    if blocking:
+        return GateResult(False, "Code review requested changes:\n" + "\n\n".join(blocking))
+    await emit("info", f"{len(reviews)} review(s) approved")
+    return GateResult(True, f"{len(reviews)} review(s) approved")
+
+
+async def _perf(ctx: GateContext, emit: Emit) -> GateResult:
+    folder = ctx.product_dir / "tests" / "perf"
+    files = [p for p in folder.rglob("*") if p.is_file()] if folder.exists() else []
+    if not files:
+        return GateResult(False, "No performance tests in tests/perf/ (fails closed)")
+    if ctx.simulated:
+        await emit("warn", "Simulated run: performance scripts present, thresholds not executed")
+        return GateResult(True, "Skipped (simulated run)")
+    scripts = [p for p in files if p.suffix in (".js", ".ts")]
+    missing = [p.name for p in scripts if "thresholds" not in p.read_text("utf-8", errors="ignore")]
+    if not scripts or missing:
+        return GateResult(False, f"k6 scripts must define thresholds (smoke, scalability, latency). Missing in: "
+                                 f"{', '.join(missing) or 'no .js scripts found'}")
+    from ..sandbox import get_sandbox
+
+    if get_sandbox().mode != "docker" and not shutil.which("k6"):
+        return GateResult(False, "k6 is not installed on the worker (fails closed); use SPECLOOM_SANDBOX=docker")
+    urls = output_urls(read_outputs(ctx.product_dir, _env(ctx)) or {})
+    base = urls.get("api_url") or urls.get("web_url")
+    if not base:
+        return GateResult(False, "No live URL in deploy/outputs.json to test against")
+    for script in scripts:
+        rel = script.relative_to(ctx.product_dir)
+        await emit("info", f"$ k6 run {rel} against {base}")
+        code, out = await _sh(f"k6 run --quiet -e BASE_URL={_reachable(base)} {rel}", ctx.product_dir, timeout=1800)
+        for line in out.splitlines()[-12:]:
+            await emit("debug", line)
+        if code != 0:
+            hint = "thresholds crossed" if code == 99 else f"exit {code}"
+            return GateResult(False, f"{rel} failed against the live URL ({hint}):\n{out[-2500:]}")
+    return GateResult(True, f"{len(scripts)} k6 script(s) passed their thresholds against {base}")
+
+
+# ---------------------------------------------------------------- guidelines, infra policy, deployment
+
+
+GUARDRAIL_KEYS = ["allowed_regions", "allowed_services", "forbidden_services", "required_tags", "security_controls"]
+
+
+def load_guardrails_yaml(product_dir: Path) -> dict[str, Any] | None:
+    path = product_dir / SPEC / "guardrails.yaml"
+    if not path.is_file():
+        return None
+    data = yaml.safe_load(path.read_text("utf-8")) or {}
+    return data if isinstance(data, dict) else None
+
+
+async def _guidelines_checklist(ctx: GateContext, emit: Emit) -> GateResult:
+    try:
+        data = load_guardrails_yaml(ctx.product_dir)
+    except yaml.YAMLError as exc:
+        return GateResult(False, f"docs/spec/guardrails.yaml is not valid YAML: {exc}")
+    if data is None:
+        return GateResult(False, "docs/spec/guardrails.yaml is missing")
+    problems = [f"`{k}` must be a list" for k in GUARDRAIL_KEYS if not isinstance(data.get(k), list)]
+    if problems:
+        return GateResult(False, "guardrails.yaml is incomplete:\n" + "\n".join(f"- {p}" for p in problems))
+    if not data.get("security_controls"):
+        return GateResult(False, "guardrails.yaml lists no security_controls; every guideline set has at least one")
+    await emit("info", f"Your guidelines: {len(data['allowed_regions'])} region(s), {len(data['allowed_services'])} "
+                       f"allowed service(s), {len(data['security_controls'])} security control(s)")
+    return GateResult(True, "Guidelines converted to an enforceable checklist")
+
+
+_REGION_RE = re.compile(r"""\b(?:location|region)\s*[:=]\s*["']([a-z0-9-]+)["']""", re.I)
+
+
+def _effective_rules(ctx: GateContext) -> dict[str, list[str]]:
+    data = load_guardrails_yaml(ctx.product_dir) or {}
+    cloud = ctx.guardrails.get("cloud", {})
+    return {
+        "allowed_regions": [r.lower() for r in (data.get("allowed_regions") or cloud.get("allowed_regions") or [])],
+        "forbidden_services": [s.lower() for s in (data.get("forbidden_services") or cloud.get("forbidden_services") or [])],
+        "required_tags": data.get("required_tags") or cloud.get("tags_required") or [],
+    }
+
+
+async def _infra_policy(ctx: GateContext, emit: Emit) -> GateResult:
+    rules = _effective_rules(ctx)
+    files = [p for p in (ctx.product_dir / "infra").rglob("*") if p.is_file()] if (ctx.product_dir / "infra").exists() else []
+    iac = [p for p in files if p.suffix in (".tf", ".tofu", ".bicep", ".json", ".yaml", ".yml", ".hcl")]
+    problems: list[str] = []
+    for path in iac:
+        rel = str(path.relative_to(ctx.product_dir))
+        text = path.read_text("utf-8", errors="ignore")
+        low = text.lower()
+        if rules["allowed_regions"]:
+            for region in _REGION_RE.findall(text):
+                if region.lower() not in rules["allowed_regions"]:
+                    problems.append(f"{rel}: region `{region}` is not allowed (allowed: {', '.join(rules['allowed_regions'])})")
+        for svc in rules["forbidden_services"]:
+            if svc and svc.replace("-", "_") in low.replace("-", "_"):
+                problems.append(f"{rel}: uses forbidden service `{svc}`")
+    if iac and rules["required_tags"]:
+        corpus = "\n".join(p.read_text("utf-8", errors="ignore") for p in iac).lower()
+        missing = [t for t in rules["required_tags"] if str(t).lower() not in corpus]
+        if missing:
+            problems.append(f"required tags never set in infra code: {', '.join(missing)}")
+    if iac and not ctx.simulated:
+        from ..sandbox import get_sandbox
+
+        if get_sandbox().mode != "docker" and not shutil.which("checkov"):
+            problems.append("checkov is not available on the worker (fails closed); use SPECLOOM_SANDBOX=docker")
+        else:
+            code, out = await _sh("checkov -d infra --quiet --compact --framework terraform,cloudformation,bicep,"
+                                  "kubernetes,dockerfile -o cli", ctx.product_dir, label="checkov")
+            if code != 0:
+                problems.append("Checkov policy failures:\n" + "\n".join(out.splitlines()[-40:]))
+    if problems:
+        return GateResult(False, "Infra code breaks your guidelines:\n" + "\n".join(f"- {p}" for p in problems[:30]))
+    await emit("info", f"{len(iac)} infra file(s) checked against regions, forbidden services and required tags")
+    return GateResult(True, f"Infra code obeys the guidelines ({len(iac)} file(s) checked)")
+
+
+def read_outputs(product_dir: Path, environment: str | None = None) -> dict[str, Any] | None:
+    path = product_dir / "deploy" / environment / "outputs.json" if environment else product_dir / "deploy" / "outputs.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def output_urls(outputs: dict[str, Any]) -> dict[str, str]:
+    return {k: v for k, v in outputs.items() if k.endswith("_url") and isinstance(v, str) and v.startswith("http")}
+
+
+def _env(ctx: GateContext) -> str | None:
+    return ctx.params.get("environment")
+
+
+def _outputs_name(ctx: GateContext) -> str:
+    return f"deploy/{_env(ctx)}/outputs.json" if _env(ctx) else "deploy/outputs.json"
+
+
+async def _infra_verify(ctx: GateContext, emit: Emit) -> GateResult:
+    outputs = read_outputs(ctx.product_dir, _env(ctx))
+    if outputs is None:
+        return GateResult(False, f"{_outputs_name(ctx)} is missing or not valid JSON")
+    if ctx.simulated:
+        await emit("warn", "Simulated run: cloud resources not queried")
+        return GateResult(True, "Skipped (simulated run)")
+    from .. import packs
+
+    cloud = packs.get_cloud(ctx.params.get("cloud", "local"))
+    cmd = (cloud.get("verify") or "").replace("{slug}", ctx.params.get("slug") or ctx.product_dir.name).replace(
+        "{env}", _env(ctx) or "")
+    if not cmd:
+        return GateResult(True, "No verification command for this target")
+    from ..sandbox import get_sandbox
+
+    cli = cmd.split()[0]
+    if get_sandbox().mode != "docker" and not shutil.which(cli):
+        return GateResult(False, f"`{cli}` CLI is not installed on the worker (fails closed)")
+    from ..sandbox import deploy_env
+
+    code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-verify")
+    value = out.strip().splitlines()[-1].strip() if out.strip() else ""
+    if code != 0 or not value or value in ("0", "[]"):
+        return GateResult(False, f"No resources found in {cloud['name']} (`{cmd}` → exit {code}):\n{out[-1500:]}")
+    await emit("info", f"{cloud['name']} resources confirmed: {value[:200]}")
+    return GateResult(True, f"Resources exist in {cloud['name']}")
+
+
+def _reachable(url: str) -> str:
+    """Inside the API container, localhost means the container; reach the host instead."""
+    if os.environ.get("SPECLOOM_IN_DOCKER") and urlparse(url).hostname in ("localhost", "127.0.0.1"):
+        return url.replace(urlparse(url).hostname or "localhost", "host.docker.internal", 1)
+    return url
+
+
+async def check_urls(urls: dict[str, str], emit: Emit, wait_s: int) -> list[str]:
+    problems: list[str] = []
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True, verify=True) as client:
+        for name, url in urls.items():
+            deadline = time.monotonic() + wait_s
+            last = ""
+            while True:
+                try:
+                    resp = await client.get(_reachable(url))
+                    if resp.status_code < 400:
+                        await emit("info", f"{name} {url} → HTTP {resp.status_code}")
+                        break
+                    last = f"HTTP {resp.status_code}"
+                except httpx.HTTPError as exc:
+                    last = type(exc).__name__
+                if time.monotonic() > deadline:
+                    problems.append(f"{name} {url} did not answer successfully within {wait_s}s (last: {last})")
+                    break
+                await asyncio.sleep(5)
+    return problems
+
+
+async def _live_health(ctx: GateContext, emit: Emit) -> GateResult:
+    outputs = read_outputs(ctx.product_dir, _env(ctx))
+    if outputs is None:
+        return GateResult(False, f"{_outputs_name(ctx)} is missing or not valid JSON")
+    urls = output_urls(outputs)
+    if not urls:
+        return GateResult(False, f"{_outputs_name(ctx)} has no web_url or api_url")
+    if ctx.simulated:
+        await emit("warn", f"Simulated run: {len(urls)} URL(s) recorded, not called")
+        return GateResult(True, "Skipped (simulated run)")
+    problems = await check_urls(urls, emit, int(os.environ.get("SPECLOOM_LIVE_WAIT_S", "300")))
+    if problems:
+        return GateResult(False, "Deployment is not live:\n" + "\n".join(f"- {p}" for p in problems))
+    return GateResult(True, f"{len(urls)} live URL(s) answering")
+
+
+async def _traceability(ctx: GateContext, emit: Emit) -> GateResult:
+    """Every user story id in the PRD appears in at least one end-to-end test (enterprise.md §4)."""
+    prd = ctx.product_dir / SPEC / "prd.md"
+    if not prd.is_file():
+        return GateResult(False, "docs/spec/prd.md is missing")
+    stories = sorted(set(re.findall(r"\bUS-\d{2,3}\b", prd.read_text("utf-8", errors="replace"))))
+    if not stories:
+        return GateResult(False, "The PRD has no user story ids (US-01, …) to trace")
+    folder = ctx.product_dir / "tests" / "e2e"
+    corpus = "\n".join(p.read_text("utf-8", errors="ignore") for p in folder.rglob("*") if p.is_file()) \
+        if folder.exists() else ""
+    missing = [s for s in stories if s not in corpus]
+    if missing:
+        return GateResult(False, "These user stories have no end-to-end test that mentions their id: "
+                                 + ", ".join(missing) + ". Reference the story id in each test name or comment.")
+    await emit("info", f"All {len(stories)} user stories are covered by end-to-end tests")
+    return GateResult(True, f"{len(stories)}/{len(stories)} stories traced to end-to-end tests")
+
+
+async def _contract_test(ctx: GateContext, emit: Emit) -> GateResult:
+    """The deployed API must behave as the frozen OpenAPI contract says (Schemathesis)."""
+    contract = ctx.product_dir / SPEC / "contracts" / "openapi.yaml"
+    if not contract.is_file():
+        return GateResult(False, "Frozen contract docs/spec/contracts/openapi.yaml is missing")
+    if ctx.simulated:
+        await emit("warn", "Simulated run: contract tests not executed against a live API")
+        return GateResult(True, "Skipped (simulated run)")
+    urls = output_urls(read_outputs(ctx.product_dir, _env(ctx)) or {})
+    base = urls.get("api_url") or urls.get("web_url")
+    if not base:
+        return GateResult(False, "No API URL to test the contract against")
+    root = base.split("/api/health")[0].split("/health")[0]
+    from ..sandbox import get_sandbox
+
+    if get_sandbox().mode != "docker" and not shutil.which("schemathesis"):
+        return GateResult(False, "schemathesis is not available on the worker (fails closed)")
+    code, out = await _sh(f"schemathesis run {SPEC}/contracts/openapi.yaml --url {_reachable(root)} "
+                          "--checks all --max-examples 25", ctx.product_dir, timeout=1800, label="contract")
+    if code != 0:
+        return GateResult(False, "The live API does not match the frozen contract:\n" + "\n".join(out.splitlines()[-40:]))
+    return GateResult(True, "Live API matches the frozen OpenAPI contract")
+
+
+async def _infra_gone(ctx: GateContext, emit: Emit) -> GateResult:
+    if ctx.simulated:
+        await emit("warn", "Simulated run: cloud not queried")
+        return GateResult(True, "Skipped (simulated run)")
+    from .. import packs
+    from ..sandbox import deploy_env
+
+    cloud = packs.get_cloud(ctx.params.get("cloud", "local"))
+    cmd = (cloud.get("verify") or "").replace("{slug}", ctx.params.get("slug") or ctx.product_dir.name)
+    if not cmd:
+        return GateResult(True, "No verification command for this target")
+    code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-gone")
+    value = out.strip().splitlines()[-1].strip() if out.strip() else ""
+    if code == 0 and value not in ("", "0", "[]"):
+        return GateResult(False, f"Resources still exist after destroy: {value[:500]}")
+    return GateResult(True, f"No tagged resources left in {cloud['name']}")
+
+
 def _non_empty(path: Path) -> bool:
     if path.is_dir():
         return any(path.iterdir())
     return path.is_file() and path.stat().st_size > 0
 
 
-async def _sh(cmd: str, cwd: Path, timeout: int = 1800) -> tuple[int, str]:
-    proc = await asyncio.create_subprocess_shell(
-        cmd, cwd=str(cwd), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-    )
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except TimeoutError:
-        proc.kill()
-        return 124, "timeout"
-    return proc.returncode or 0, out.decode("utf-8", errors="replace")
+async def _sh(cmd: str, cwd: Path, timeout: int = 1800, env_names: list[str] | None = None,
+              label: str = "gate") -> tuple[int, str]:
+    """Every gate command runs in the task sandbox with only the env it needs (none by default)."""
+    from ..sandbox import get_sandbox
+
+    return await get_sandbox().run(cmd, cwd, env_names=env_names or [], timeout=timeout, label=label)
 
 
 _GATES = {
@@ -249,5 +544,14 @@ _GATES = {
     "smoke": _smoke,
     "merge": _merge,
     "certify": _certify,
+    "review_verdict": _review_verdict,
+    "guidelines_checklist": _guidelines_checklist,
+    "infra_policy": _infra_policy,
+    "infra_verify": _infra_verify,
+    "live_health": _live_health,
+    "traceability": _traceability,
+    "contract_test": _contract_test,
+    "infra_gone": _infra_gone,
+    "perf": _perf,
     "finalize": _finalize,
 }

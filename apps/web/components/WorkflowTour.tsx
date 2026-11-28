@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 
 const WAVES = [
-  { w: "W0", title: "Clarify", text: "Asks what it cannot infer. Logs every assumption.", lanes: 1 },
-  { w: "W1", title: "Discovery", text: "PRD, UX, architecture, threat model, infra plan — in parallel.", lanes: 5 },
+  { w: "T01", title: "Clarify", text: "Asks what it cannot infer. Logs every assumption.", lanes: 1 },
+  { w: "T02–T07", title: "Business & design", text: "BRD, stories, UX, architecture, threat model, infra plan.", lanes: 5 },
   { w: "GATE", title: "Approve spec", text: "Consistency check, then your sign-off.", lanes: 1 },
-  { w: "W2", title: "Contracts", text: "API, data schema, design tokens, IaC. Frozen at v1.0.", lanes: 4 },
-  { w: "W3", title: "Parallel build", text: "Backend, web, mobile, infra build at the same time.", lanes: 4 },
-  { w: "W4", title: "Verify", text: "E2E, full test suite, security and policy scans.", lanes: 3 },
-  { w: "W5–6", title: "Deploy & converge", text: "Local deploy, smoke test, traceability, v1.0.0 tag.", lanes: 2 },
+  { w: "T08–T11", title: "Contracts", text: "API, data schema, design tokens, IaC. Frozen at v1.0.", lanes: 4 },
+  { w: "T12–T15", title: "Build + review", text: "Backend, web, mobile in parallel, then code review.", lanes: 4 },
+  { w: "T16", title: "Quality", text: "E2E, full test suite, security and policy scans.", lanes: 3 },
+  { w: "T17–T19", title: "Release", text: "Deploy, smoke/scalability/latency tests, traceability.", lanes: 3 },
 ];
 
 export default function WorkflowTour() {
@@ -57,8 +57,9 @@ export default function WorkflowTour() {
         ))}
       </div>
       <p className="muted small" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
-        Each bar is a lane working in parallel. A wave starts only when the one before it passes its gate. With 8
-        parallel workers, 48 build tasks finish in about 6 rounds instead of 48.
+        19 tasks, run by themselves. Each bar is a lane working in parallel. Every task loops — do → check → fix, up
+        to 3 times — until its own checks pass, and every gate can send work back to be fixed. You only step in at
+        approvals.
       </p>
     </div>
   );
