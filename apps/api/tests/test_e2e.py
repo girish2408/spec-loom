@@ -19,6 +19,17 @@ def _wait(client: TestClient, run_id: int, statuses: set[str], timeout: float = 
     raise AssertionError(f"run {run_id} stuck in {detail['run']['status']}")
 
 
+def _wait_pending(client: TestClient, run_id: int, timeout: float = 60) -> dict:
+    """Wait until a decision is needed (a pending approval) or the run ends."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        detail = client.get(f"/runs/{run_id}").json()
+        if any(a["status"] == "pending" for a in detail["approvals"]) or detail["run"]["status"] in ("failed", "passed"):
+            return detail
+        time.sleep(0.2)
+    raise AssertionError(f"run {run_id} never asked for a decision")
+
+
 NEW = {
     "door": "new", "name": "ClinicQ", "description": "Clinic booking app with WhatsApp reminders for patients",
     "platforms": ["web", "ios", "android"], "features": ["Book slot", "Cancel slot", "Reminders"],
@@ -34,8 +45,7 @@ def test_new_project_full_run_with_approvals(isolated_env):
         assert client.post(f"/runs/{run_id}/actions", json={"action": "start"}).status_code == 200
 
         for _ in range(2):  # analyze + release approvals at L2
-            detail = _wait(client, run_id, {"waiting", "failed"})
-            assert detail["run"]["status"] == "waiting", detail["run"]
+            detail = _wait_pending(client, run_id)
             pending = [a for a in detail["approvals"] if a["status"] == "pending"]
             assert pending
             r = client.post(f"/approvals/{pending[0]['id']}", json={"decision": "approved", "comment": "ok"})

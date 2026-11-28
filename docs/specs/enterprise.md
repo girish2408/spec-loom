@@ -1,0 +1,103 @@
+# SpecLoom — Enterprise Specification (v0.3)
+
+This spec closes the findings of the hyperscaler-style architecture review. Each section names the finding it fixes.
+
+## 1. Trust boundaries (fixes: agents hold cloud keys; generated code in the control plane; Docker socket)
+
+```text
+Browser ─► [SSO proxy (optional)] ─► Portal ─► API (control plane)          no model keys, no cloud keys
+                                               │  writes commands, reads state
+                                               ▼
+                                            Postgres
+                                               ▲  claims commands, writes state, heartbeats
+                                     Worker (execution plane) ── docker ──► one sandbox container per task
+                                     holds secrets in its env             gets ONLY the env its role needs
+```
+
+- The **API** never holds model or cloud credentials and never runs product code. It starts no tasks itself.
+- The **worker** claims commands from the database, runs the scheduler, and launches every agent task and every
+  command a gate runs (tests, lint, k6, schemathesis, checkov, cloud CLIs) in a **sandbox**.
+- **Sandbox** (`SPECLOOM_SANDBOX=docker`, default in compose): `docker run --rm` of the sandbox image with the task's
+  worktree mounted at `/work`, non-root user, `--cap-drop ALL`, `--security-opt no-new-privileges`, read-only root
+  filesystem, `/tmp` tmpfs, CPU/memory/PID limits, and a per-task wall-clock timeout.
+- **Credential scoping** — environment passed into a sandbox:
+
+  | Task kind | Gets |
+  |---|---|
+  | Agent tasks (spec, build, review, tests) | the model credentials of its harness only |
+  | Deploy / ops tasks | model credentials + the deploy identity of the target cloud |
+  | Gate commands (tests, lint, k6, schemathesis, checkov) | nothing secret |
+  | Cloud verification gates | the deploy identity of the target cloud |
+
+- Deploy identities should be separate least-privilege principals (`*_DEPLOY_*` variables preferred over admin keys).
+- `SPECLOOM_SANDBOX=local` (subprocess on the worker) exists for development and is shown as **insecure** in the portal.
+- The Docker socket is mounted only into the worker, never into the API.
+
+## 2. Identity, roles, audit (fixes: no auth/RBAC, mutable audit)
+
+Auth modes (`SPECLOOM_AUTH`):
+| Mode | Use | How |
+|---|---|---|
+| `none` | single-user development | every request is `local-admin`; portal shows a red banner |
+| `token` | small teams | admins create personal access tokens (stored as SHA-256 hashes) with roles |
+| `proxy` | enterprise SSO | an OIDC proxy (oauth2-proxy with Entra ID / Okta / Google) authenticates users and forwards `X-Forwarded-Email` and `X-Forwarded-Groups`; the API trusts these only from `SPECLOOM_TRUSTED_PROXY` networks |
+
+Roles: `viewer` (read), `requester` (create projects, start/pause/resume runs), approver roles named by the Org Profile
+(`architect`, `release-manager`, `infra-team`, `tech-lead`, `product-owner`, …), `admin` (everything, tokens, audit).
+An approval can only be decided by a user holding its approver role or `admin`. Group → role mapping lives in the Org
+Profile (`access.roles`).
+
+**Audit log**: every state-changing request (project created, run action, approval decision, token created/revoked,
+ops run) is appended to `audit_log` with actor, action, target, details and `hash = sha256(prev_hash + entry)`.
+`GET /audit/verify` recomputes the chain and reports the first broken link.
+
+## 3. Execution model (fixes: single process, shared working folder)
+
+- API writes `run_commands` (`start|pause|resume|cancel`); the worker claims them in order.
+- The worker writes `runs.heartbeat_at` every 5 s. A run is *active* when its heartbeat is < 30 s old.
+- On worker start, runs left `running`/`waiting` are resumed automatically (durable execution).
+- **Worktree per task**: each agent task works in its own Git worktree (`<workspace>/.worktrees/<product>/<task>`)
+  branched from `main` at launch. On success its owned paths are committed on the task branch and merged into `main`
+  under the merge lock; files outside owned paths are dropped; a merge conflict becomes task-loop feedback and the
+  task retries on a fresh worktree.
+
+## 4. Quality (fixes: shallow checks, self-review, regex policy, contracts not enforced, blind costs)
+
+- **Content checks** (task loop): sections have real content (≥ 40 words per required section); every feature
+  `F01…` in the PRD has at least one user story `US-…`; every story has acceptance criteria.
+- **Traceability gate**: every `US-…` id appears in at least one end-to-end test.
+- **Contract test gate** (`contract_test`, real runs): `schemathesis run` of the frozen OpenAPI contract against the
+  deployed API; failures go back to the backend build tasks.
+- **Policy as code**: the infra policy gate runs Checkov on `infra/` in addition to the guideline checklist; it fails
+  closed when Checkov is unavailable in a real run.
+- **Independent review**: the Org Profile may set `models.review_harness`; the code-review task then uses a different
+  harness (model family) than the builders.
+- **Cost**: Codex token usage is parsed and priced (`CODEX_PRICE_*_PER_MTOK`); when a harness reports no cost the
+  tier estimate is charged and the run is flagged `cost_estimated`.
+- Product repos ignore `*.tfstate*`, `.terraform/`, `*.tfvars`, `.env*`; the security gate fails if any is tracked.
+
+## 5. Environments and operations (fixes: no environments, rollback, teardown, state)
+
+- Org Profile `delivery.environments` (default `[staging, production]`). Each environment gets deploy → resources
+  verified → live → (contract tests and performance in the first environment). A **promotion approval** precedes
+  every environment after the first.
+- IaC uses remote state per cloud (Azure Storage, S3 + DynamoDB lock, GCS) as described in each cloud pack.
+- **Ops runs** (door `ops`, started from a delivered run): `rollback` (redeploy a previous release tag to an
+  environment) and `destroy` (tear an environment down, then verify no tagged resources remain). Both require
+  `admin` or the release approver role and are audited.
+
+## 6. Reviews over time (for deep products)
+
+- Approvals show **evidence**: files changed since the previous approval (diff stat), spec files changed, gate
+  results and cost so far.
+- An approver can **Approve**, **Request changes** (comment required) or **Reject**. *Request changes* sends the
+  comment to the tasks before the approval as feedback and re-runs them (up to 5 times), then asks again.
+- Webhook notifications (`SPECLOOM_WEBHOOK_URL`, Teams/Slack-compatible JSON) when an approval is waiting, a run
+  fails, or a run is delivered.
+
+## 7. Observability and evidence of quality
+
+- `GET /metrics` (Prometheus text): runs by status, tasks by outcome, task/fix loops, cost, approval wait time.
+- OpenTelemetry spans per run and task when `OTEL_EXPORTER_OTLP_ENDPOINT` is set and the SDK is installed.
+- **Benchmark suite** (`benchmarks/`): 20 reference ideas, a runner that executes them through the API and a report
+  with delivery rate, gate pass rate, loops, cost and duration per idea. Run on demand in CI with real credentials.

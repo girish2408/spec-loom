@@ -1,5 +1,14 @@
 name: specloom
 
+# Trust boundaries (docs/specs/enterprise.md §1):
+#   web   -> api (control plane: no model/cloud credentials, no Docker socket)
+#   worker (execution plane: credentials + Docker socket) -> one locked-down sandbox container per task
+x-paths: &paths
+  # Absolute host paths are required because sandbox containers are started on the host's Docker engine.
+  SPECLOOM_WORKSPACE: /workspace
+  SPECLOOM_SOURCES: /sources
+  SPECLOOM_PATH_MAP: "/workspace=${SPECLOOM_WORKSPACE_HOST:-${PWD}/../SpecLoomProjects};/sources=${SPECLOOM_SOURCES_HOST:-${PWD}/../SpecLoomSources}"
+
 services:
   db:
     image: postgres:16-alpine
@@ -13,46 +22,73 @@ services:
       test: ["CMD-SHELL", "pg_isready -U specloom"]
       interval: 5s
       retries: 10
-    # Not published to the host: only the API can reach the database.
 
   api:
-    # root inside the container only to talk to the Docker socket for the local target; drop with `user: 10001`
-    user: root
-    build:
-      context: ./apps/api
-      args:
-        INSTALL_HARNESS_CLIS: ${INSTALL_HARNESS_CLIS:-true}
-        INSTALL_DEPLOY_TOOLS: ${INSTALL_DEPLOY_TOOLS:-true}
-        INSTALL_AZURE_CLI: ${INSTALL_AZURE_CLI:-false}
-        INSTALL_AWS_CLI: ${INSTALL_AWS_CLI:-false}
-        INSTALL_GCLOUD: ${INSTALL_GCLOUD:-false}
-    env_file:
-      - path: .env
-        required: false
+    build: ./apps/api
     environment:
+      <<: *paths
       DATABASE_URL: postgresql+psycopg://specloom:${POSTGRES_PASSWORD:-specloom-local}@db:5432/specloom
       SPECLOOM_FRAMEWORK_ROOT: /app
       SPECLOOM_PACKS_DIR: /packs
-      SPECLOOM_WORKSPACE: /workspace
-      SPECLOOM_SOURCES: /sources
-      SPECLOOM_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
-      SPECLOOM_IN_DOCKER: "1"
+      SPECLOOM_EMBEDDED_WORKER: "0"
+      SPECLOOM_AUTH: ${SPECLOOM_AUTH:-none}
+      SPECLOOM_BOOTSTRAP_ADMIN_TOKEN: ${SPECLOOM_BOOTSTRAP_ADMIN_TOKEN:-}
+      SPECLOOM_TRUSTED_PROXY: ${SPECLOOM_TRUSTED_PROXY:-172.16.0.0/12}
+      SPECLOOM_SANDBOX: ${SPECLOOM_SANDBOX:-docker}
+      SPECLOOM_CORS_ORIGINS: ${SPECLOOM_PORTAL_URL:-http://localhost:3000}
+      SPECLOOM_PORTAL_URL: ${SPECLOOM_PORTAL_URL:-http://localhost:3000}
+      SPECLOOM_WEBHOOK_URL: ${SPECLOOM_WEBHOOK_URL:-}
+      SPECLOOM_METRICS_PUBLIC: ${SPECLOOM_METRICS_PUBLIC:-0}
+      # Cloud/model readiness is shown in the portal from the variable NAMES the worker reports; the API holds no values.
     volumes:
       - ./packs:/packs:ro
-      - ${SPECLOOM_WORKSPACE_HOST:-../SpecLoomProjects}:/workspace
-      - ${SPECLOOM_SOURCES_HOST:-../SpecLoomSources}:/sources:ro
-      # Deploy target "This computer": lets SpecLoom start the product's containers on your Docker.
-      # This grants the API control of your Docker engine. Remove it if you only deploy to clouds.
-      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-      # Optional: Google service-account key for the gcp target (set GOOGLE_APPLICATION_CREDENTIALS=/secrets/gcp.json)
-      # - ./secrets/gcp.json:/secrets/gcp.json:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - ${SPECLOOM_WORKSPACE_HOST:-${PWD}/../SpecLoomProjects}:/workspace
+      - ${SPECLOOM_SOURCES_HOST:-${PWD}/../SpecLoomSources}:/sources:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
+
+  worker:
+    build: ./apps/api
+    command: ["python", "-m", "specloom.worker"]
+    user: root   # needed only to talk to the Docker socket; tasks themselves run as uid 10001 in sandboxes
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *paths
+      DATABASE_URL: postgresql+psycopg://specloom:${POSTGRES_PASSWORD:-specloom-local}@db:5432/specloom
+      SPECLOOM_FRAMEWORK_ROOT: /app
+      SPECLOOM_PACKS_DIR: /packs
+      SPECLOOM_SANDBOX: ${SPECLOOM_SANDBOX:-docker}
+      SPECLOOM_SANDBOX_IMAGE: specloom-sandbox:latest
+      SPECLOOM_PORTAL_URL: ${SPECLOOM_PORTAL_URL:-http://localhost:3000}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    volumes:
+      - ./packs:/packs:ro
+      - ${SPECLOOM_WORKSPACE_HOST:-${PWD}/../SpecLoomProjects}:/workspace
+      - ${SPECLOOM_SOURCES_HOST:-${PWD}/../SpecLoomSources}:/sources:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      sandbox-image:
+        condition: service_completed_successfully
+
+  # Builds the sandbox image once; the worker starts containers from it.
+  sandbox-image:
+    build:
+      context: ./apps/sandbox
+      args:
+        INSTALL_AZURE_CLI: ${INSTALL_AZURE_CLI:-false}
+        INSTALL_AWS_CLI: ${INSTALL_AWS_CLI:-false}
+        INSTALL_GCLOUD: ${INSTALL_GCLOUD:-false}
+    image: specloom-sandbox:latest
+    command: ["true"]
 
   web:
     build:
@@ -64,6 +100,28 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+  # Enterprise SSO (enterprise.md §2): `docker compose --profile sso up` and set SPECLOOM_AUTH=proxy.
+  # oauth2-proxy signs users in with Entra ID / Okta / Google and forwards X-Forwarded-Email / -Groups to the API.
+  sso:
+    profiles: ["sso"]
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
+    environment:
+      OAUTH2_PROXY_PROVIDER: ${OIDC_PROVIDER:-oidc}
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OAUTH2_PROXY_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OIDC_COOKIE_SECRET:-}
+      OAUTH2_PROXY_EMAIL_DOMAINS: ${OIDC_EMAIL_DOMAINS:-*}
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://web:3000/,http://api:8000/api/
+      OAUTH2_PROXY_PASS_USER_HEADERS: "true"
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
+      OAUTH2_PROXY_REDIRECT_URL: ${SPECLOOM_PORTAL_URL:-http://localhost:4180}/oauth2/callback
+    ports:
+      - "127.0.0.1:4180:4180"
+    depends_on: [web, api]
 
 volumes:
   specloom-db:

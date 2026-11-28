@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, API_URL, ApiError, Deployment, DOOR_LABEL, LogEvent, money, RunDetail, RunNode, when } from "@/lib/api";
+import DeploymentPanel from "@/components/DeploymentPanel";
+import ReviewPanel from "@/components/ReviewPanel";
+import { api, ApiError, Deployment, DOOR_LABEL, LogEvent, money, RunDetail, RunNode, streamEvents, when } from "@/lib/api";
 
 const WAVE_NAMES: Record<number, string> = {
   0: "W0 · Intake",
@@ -48,7 +50,6 @@ export default function RunBoard() {
   const [events, setEvents] = useState<LogEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [comment, setComment] = useState("");
   const [files, setFiles] = useState<string[] | null>(null);
   const [fileView, setFileView] = useState<{ path: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,7 +69,7 @@ export default function RunBoard() {
     load();
   }, [load]);
 
-  const deployed = detail?.nodes.some((n) => n.key.endsWith(".deploy") && n.status === "passed");
+  const deployed = detail?.nodes.some((n) => n.key.includes(".deploy") && n.status === "passed");
   useEffect(() => {
     if (deployed) api<Deployment>(`/runs/${id}/deployment`).then(setDeployment).catch(() => undefined);
   }, [deployed, id, detail?.run.status]);
@@ -81,12 +82,10 @@ export default function RunBoard() {
   }, [status, load, detail?.run.active]);
 
   useEffect(() => {
-    const es = new EventSource(`${API_URL}/runs/${id}/events`);
-    es.addEventListener("log", (msg) => {
-      const ev = JSON.parse((msg as MessageEvent).data) as LogEvent;
+    return streamEvents(`/runs/${id}/events`, (data) => {
+      const ev = JSON.parse(data) as LogEvent;
       setEvents((prev) => (prev.some((p) => p.seq === ev.seq) ? prev : [...prev.slice(-1500), ev]));
     });
-    return () => es.close();
   }, [id]);
 
   useEffect(() => {
@@ -113,18 +112,16 @@ export default function RunBoard() {
     }
   }
 
-  async function decide(approvalId: number, decision: "approved" | "rejected") {
-    setBusy(true);
-    try {
-      await api(`/approvals/${approvalId}`, { method: "POST", body: JSON.stringify({ decision, comment: comment || null }) });
-      setComment("");
-      await load();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
+  async function downloadDot() {
+    const text = await api<string>(`/runs/${id}/dot`);
+    const url = URL.createObjectURL(new Blob([text], { type: "text/vnd.graphviz" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `specloom-run-${id}.dot`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
+
 
   async function openFiles() {
     const res = await api<{ files: string[] }>(`/runs/${id}/files`);
@@ -146,7 +143,6 @@ export default function RunBoard() {
   const runningCount = nodes.filter((n) => n.status === "running").length;
   const pct = Math.round((100 * done) / Math.max(1, nodes.length));
   const node = nodes.find((n) => n.key === selected) || null;
-  const pendingApprovals = approvals.filter((a) => a.status === "pending");
   const shownEvents = selected ? events.filter((e) => e.node_key === selected) : events;
 
   return (
@@ -160,7 +156,7 @@ export default function RunBoard() {
             {project.name} <Badge status={run.status} />
           </h1>
           <p className="small">
-            {DOOR_LABEL[project.door]} · harness <b>{run.harness}</b> · autonomy <b>{run.autonomy}</b>
+            {run.kind === "ops" ? "Operations run" : DOOR_LABEL[project.door]}{run.created_by ? ` · by ${run.created_by}` : ""} · harness <b>{run.harness}</b> · autonomy <b>{run.autonomy}</b>
             {run.branch && (
               <>
                 {" "}
@@ -195,39 +191,16 @@ export default function RunBoard() {
           <button className="btn" onClick={openFiles}>
             📄 Spec files
           </button>
-          <a className="btn" href={`${API_URL}/runs/${run.id}/dot`} target="_blank" rel="noreferrer">
+          <button className="btn" onClick={downloadDot}>
             ⤓ Graph (DOT)
-          </a>
+          </button>
         </div>
       </div>
 
       {error && <div className="alert alert-err">{error}</div>}
       <Guidance detail={detail} />
 
-      {deployment?.deployed && (
-        <div className="card" style={{ borderColor: "#b7dfc3" }}>
-          <div className="row">
-            <h2 style={{ margin: 0 }}>🚀 Live product</h2>
-            {deployment.simulated && <span className="badge waiting">simulated — placeholder URLs</span>}
-          </div>
-          <table className="tbl" style={{ marginTop: "0.5rem" }}>
-            <tbody>
-              {Object.entries(deployment.urls || {}).map(([k, url]) => (
-                <tr key={k}>
-                  <th style={{ width: 160 }}>{k.replace("_url", "").toUpperCase()}</th>
-                  <td>{deployment.simulated ? <code>{url}</code> : <a href={url} target="_blank" rel="noreferrer">{url}</a>}</td>
-                </tr>
-              ))}
-              {(deployment.mobile_builds || []).map((url) => (
-                <tr key={url}><th>MOBILE BUILD</th><td><a href={url} target="_blank" rel="noreferrer">{url}</a></td></tr>
-              ))}
-              {(deployment.resources || []).length > 0 && (
-                <tr><th>RESOURCES</th><td className="small">{(deployment.resources || []).join(" · ")}</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {deployment?.deployed && <DeploymentPanel runId={detail.run.id} deployment={deployment} />}
 
       <div className="kpis">
         <div className="kpi">
@@ -251,7 +224,7 @@ export default function RunBoard() {
         </div>
         <div className="kpi">
           <div className="l">Spend</div>
-          <div className="v">{money(run.spent_usd)}</div>
+          <div className="v">{money(run.spent_usd)}{run.cost_estimated && <span className="badge waiting" title="A harness did not report usage; tier estimates were charged" style={{ marginLeft: 6 }}>est.</span>}</div>
           <div className="small muted">of {money(run.budget_usd)} budget</div>
         </div>
         <div className="kpi">
@@ -263,29 +236,11 @@ export default function RunBoard() {
         </div>
       </div>
 
-      {pendingApprovals.length > 0 && (
-        <div className="card" style={{ borderColor: "#f3d9ae" }}>
-          <h2>Approvals waiting for you</h2>
-          {pendingApprovals.map((a) => (
-            <div key={a.id} className="row" style={{ padding: "0.5rem 0", borderTop: "1px solid var(--border)" }}>
-              <div>
-                <b>{a.title}</b>
-                <div className="small muted">
-                  Approver role: {a.approver_role} · gate <code>{a.node_key}</code>. Read the Spec files before approving.
-                </div>
-              </div>
-              <span className="spacer" />
-              <input type="text" style={{ maxWidth: 260 }} placeholder="Comment (optional)" value={comment} onChange={(e) => setComment(e.target.value)} />
-              <button className="btn btn-danger" disabled={busy} onClick={() => decide(a.id, "rejected")}>
-                Reject
-              </button>
-              <button className="btn btn-ok" disabled={busy} onClick={() => decide(a.id, "approved")}>
-                ✓ Approve
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <ReviewPanel
+        approvals={approvals}
+        onDone={load}
+        canSendBack={(a) => (detail.nodes.find((n) => n.key === a.node_key)?.handler === "approval" && a.node_key !== "a.provisioned")}
+      />
 
       <div className="board" aria-label="Task board">
         {waves.map(([wave, items]) => (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import os
 import threading
 from pathlib import Path
 
@@ -59,21 +60,25 @@ def test_guidelines_add_t00_and_gate_everything_on_it():
 
 def test_cloud_target_drives_iac_deploy_and_live_checks():
     nodes = _compile(_intake(deploy_target="azure", region="uaenorth"), cloud="azure")
-    assert "Microsoft Azure" in nodes["t17.deploy"].title
+    assert "Microsoft Azure" in nodes["t17.deploy.staging"].title
     assert "infra/azure/" in nodes["t11.iac"].instructions
-    chain = ["t17.deploy", "g.infra_verify", "g.live", "t18.perf", "g.perf", "t19.converge"]
+    chain = ["t17.deploy.staging", "g.infra_verify.staging", "g.live.staging", "g.contract.staging", "t18.perf",
+             "g.perf", "a.promote.production", "t17.deploy.production", "g.infra_verify.production",
+             "g.live.production", "t19.converge"]
     for before, after in zip(chain, chain[1:], strict=False):
-        assert before in nodes[after].depends_on
-    assert "g.infra_policy" in nodes["t17.deploy"].depends_on
+        assert before in nodes[after].depends_on, (before, after)
+    assert "g.infra_policy" in nodes["t17.deploy.staging"].depends_on
+    assert nodes["a.promote.production"].required
 
 
 def test_request_file_mode_waits_for_infra_team():
     nodes = _compile(_intake(deploy_target="azure"), pack="enterprise-azure", cloud="azure")
     assert nodes["a.provisioned"].required and nodes["a.provisioned"].approver == "infra-team"
-    assert nodes["t17.deploy"].depends_on == ["a.provisioned"]
+    assert nodes["t17.deploy.staging"].depends_on == ["a.provisioned"]
     change = _compile(_intake(door="change", target_product="x", change_type="bug", description="broken booking page",
                               deploy_target="azure"), pack="enterprise-azure", cloud="azure")
     assert "a.provisioned" not in change  # redeploys onto existing resources
+    assert not change["a.promote.production"].required  # small bugs promote on green
 
 
 def test_l0_signs_off_every_task():
@@ -98,7 +103,12 @@ def test_guidelines_checklist_gate(tmp_path):
     assert asyncio.run(run_gate("guidelines_checklist", _ctx(tmp_path), _noop)).ok
 
 
-def test_infra_policy_catches_wrong_region_forbidden_service_and_tags(tmp_path):
+def test_infra_policy_catches_wrong_region_forbidden_service_and_tags(tmp_path, monkeypatch):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "checkov").write_text("#!/bin/sh\necho 'Passed checks: 3, Failed checks: 0'\n")
+    (fake_bin / "checkov").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ['PATH']}")
     spec = tmp_path / "docs" / "spec"
     spec.mkdir(parents=True)
     (spec / "guardrails.yaml").write_text(
@@ -150,7 +160,9 @@ def test_idea_plus_cloud_plus_guidelines_runs_to_a_deployment(isolated_env):
         detail = _wait(client, run_id, {"passed", "failed"}, timeout=120)
         assert detail["run"]["status"] == "passed", [n for n in detail["nodes"] if n["status"] == "failed"]
         dep = client.get(f"/runs/{run_id}/deployment").json()
-        assert dep["deployed"] and dep["urls"]["web_url"].startswith("https://clinicq.azure")
+        assert set(dep["environments"]) == {"staging", "production"}
+        assert dep["environments"]["production"]["urls"]["web_url"].startswith("https://clinicq-production.azure")
+        assert "v1.0.0" in dep["releases"]
         files = client.get(f"/runs/{run_id}/files").json()["files"]
         assert "docs/spec/guardrails.yaml" in files
 

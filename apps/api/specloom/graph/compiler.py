@@ -14,6 +14,7 @@ from ..intake import Intake
 SPEC = "docs/spec"
 FEATURES_PER_NODE = 3
 FIX_LOOPS = 3  # converge loop: how often a failed gate may send work back (architecture.md §4.6)
+REVIEW_LOOPS = 5  # how often a reviewer may request changes at one approval (enterprise.md §6)
 
 
 @dataclass
@@ -75,7 +76,8 @@ def _approver(org: dict[str, Any], gate: str, fallback: str) -> str:
     return org.get("approval_chain", {}).get(gate, {}).get("role", fallback)
 
 
-def _approval(key: str, title: str, wave: int, deps: list[str], org: dict, gate: str, autonomy: str) -> NodeSpec:
+def _approval(key: str, title: str, wave: int, deps: list[str], org: dict, gate: str, autonomy: str,
+              fix: list[str] | None = None) -> NodeSpec:
     return NodeSpec(
         key=key,
         title=title,
@@ -86,6 +88,7 @@ def _approval(key: str, title: str, wave: int, deps: list[str], org: dict, gate:
         depends_on=deps,
         approver=_approver(org, gate, "architect"),
         required=_approval_required(org, gate, autonomy),
+        params={"fix_targets": fix or [], "max_loops": REVIEW_LOOPS} if fix else {},
     )
 
 
@@ -127,13 +130,15 @@ def _build_nodes(
     return nodes
 
 
-def _l1_checkpoint(nodes: list[NodeSpec], key: str, title: str, wave: int, deps: list[str], autonomy: str) -> str | None:
+def _l1_checkpoint(nodes: list[NodeSpec], key: str, title: str, wave: int, deps: list[str], autonomy: str,
+                   fix: list[str] | None = None) -> str | None:
     """At L1 a human approves every wave; insert a checkpoint and return its key."""
     if autonomy != "L1":
         return None
     nodes.append(
         NodeSpec(key=key, title=title, wave=wave, lane="governance", role="approver", handler="approval",
-                 depends_on=deps, approver="product-owner", required=True)
+                 depends_on=deps, approver="product-owner", required=True,
+                 params={"fix_targets": fix or [], "max_loops": REVIEW_LOOPS} if fix else {})
     )
     return key
 
@@ -176,62 +181,132 @@ def _iac_instructions(intake: Intake, env: dict[str, Any]) -> str:
             ".github/workflows/. Do not apply anything yet.")
 
 
+def environments(org: dict[str, Any], cloud: dict[str, Any]) -> list[str]:
+    if cloud.get("id") == "local":
+        return ["local"]
+    envs = org.get("delivery", {}).get("environments") or ["staging", "production"]
+    return [str(e) for e in envs]
+
+
+def _deploy_instructions(intake: Intake, env: dict[str, Any], name: str, mode: str) -> str:
+    cloud = env["cloud"]
+    deploy_text = cloud.get("deploy", "").replace("{slug}", env["slug"]).replace("deploy/outputs.json",
+                                                                                 f"deploy/{name}/outputs.json")
+    state = cloud.get("state_backend", "")
+    return (
+        f"Deploy the product to {cloud['name']} environment '{name}' (region {_region(intake, env)}). Use the same "
+        f"infrastructure code for every environment, parameterised by environment name. {deploy_text} {state} "
+        + ("Resources were provisioned by the infra team from infra/requests/: deploy the application onto them only. "
+           if mode == "request-file" and cloud["id"] != "local" else "")
+        + "If EXPO_TOKEN is set and the product has a mobile app, run `eas build --platform all --profile preview "
+          f"--non-interactive` and list the build URLs as mobile_builds. Write deploy/{name}/outputs.json with "
+          "web_url and/or api_url (public URLs), resources (list) and release (the git tag or commit deployed). "
+          "Update README.md with the live URLs and how to redeploy, roll back and destroy this environment."
+    )
+
+
 def _release_tail(
     n: list[NodeSpec], deps: list[str], intake: Intake, stack: dict, org: dict, env: dict[str, Any],
     code_keys: list[str], numbered: bool, perf: bool = True, provision: bool = True,
 ) -> str:
-    """Provision -> deploy -> verify resources -> verify live URLs -> (performance). Returns the last key."""
+    """Per environment: (provision) -> deploy -> resources exist -> live -> [contract + perf in the first env],
+    with a promotion approval before every later environment (enterprise.md §5). Returns the last key."""
     a = intake.autonomy
     cloud = env["cloud"]
     slug = env["slug"]
-    region = _region(intake, env)
     mode = env["guardrails"].get("provisioning", {}).get("mode", "direct-apply")
-    deploy_deps = list(deps)
+    envs = environments(org, cloud)
+    last = None
+    prev_deps = list(deps)
     if provision and mode == "request-file" and cloud["id"] != "local":
         n.append(NodeSpec(
             "a.provisioned", "Infra team provisioned the requested resources", 5, "governance", "approver",
-            "approval", deploy_deps, approver=env["guardrails"].get("provisioning", {}).get("approver", "infra-team"),
+            "approval", prev_deps, approver=env["guardrails"].get("provisioning", {}).get("approver", "infra-team"),
             required=True))
-        deploy_deps = ["a.provisioned"]
-    deploy_text = cloud.get("deploy", "").replace("{slug}", slug)
-    instructions = (
-        f"Deploy the product to {cloud['name']} (region {region}). {deploy_text} "
-        + ("Resources were provisioned by the infra team from infra/requests/: deploy the application onto them only. "
-           if mode == "request-file" and cloud["id"] != "local" else "")
-        + "If EXPO_TOKEN is set and the product has a mobile app, run `eas build --platform all --profile preview "
-          "--non-interactive` and add the build URLs as mobile_builds in deploy/outputs.json. "
-          "deploy/outputs.json must contain web_url and/or api_url (public URLs) and resources (list). "
-          "Update README.md with the live URLs and how to redeploy."
-    )
-    owns = [*lane_owns(stack, "infra"), "deploy/**"]
-    key = "t17.deploy" if numbered else "w5.deploy"
-    title = f"Deploy to {cloud['name']}"
-    if numbered:
-        n.append(_agent("T17", key, title, 5, "infrastructure", "devops-engineer", deploy_deps, owns, instructions))
-    else:
-        n.append(NodeSpec(key, title, 5, "infrastructure", "devops-engineer", "agent", deploy_deps, owns,
-                          instructions))
-    n.append(_gate("g.infra_verify", f"Resources exist in {cloud['name']}", 5, [key], "infra_verify",
-                   cloud=cloud["id"], slug=slug, fix_targets=[key], max_loops=FIX_LOOPS))
-    n.append(_gate("g.live", "Live URLs respond", 5, ["g.infra_verify"], "live_health",
-                   fix_targets=[key], max_loops=FIX_LOOPS))
-    last = "g.live"
-    if perf:
-        perf_key = "t18.perf" if numbered else "w5.perf"
-        perf_text = ("Write k6 scripts in tests/perf/: smoke.js (1 user, 1 minute), scalability.js (ramp to 100 "
-                     "virtual users), latency.js (p95 < 500 ms, error rate < 1%). Read BASE_URL from __ENV.BASE_URL. "
-                     "Every script defines thresholds. Add tests/perf/README.md.")
+        prev_deps = ["a.provisioned"]
+    backend_keys = [k for k in code_keys if ".backend." in k]
+    for idx, name in enumerate(envs):
+        first = idx == 0
+        if not first:
+            promote = f"a.promote.{name}"
+            approval = _approval(promote, f"Promote to {name}", 5, prev_deps, org, "promote", a, fix=code_keys)
+            if intake.door == "change" and intake.change_type == "bug":
+                approval.required = False  # small bugs: green tests are enough (product-spec §3)
+            n.append(approval)
+            prev_deps = [promote]
+        key = f"t17.deploy.{name}" if numbered else f"w5.deploy.{name}"
+        title = f"Deploy to {cloud['name']} · {name}"
+        owns = [*lane_owns(stack, "infra"), f"deploy/{name}/**"]
+        text = _deploy_instructions(intake, env, name, mode)
         if numbered:
-            n.append(_agent("T18", perf_key, "Smoke, scalability + latency tests (live)", 5, "quality", "sre",
-                            ["g.live"], ["tests/perf/**"], perf_text))
+            node = _agent("T17", key, title, 5, "infrastructure", "devops-engineer", prev_deps, owns, text)
         else:
-            n.append(NodeSpec(perf_key, "Smoke, scalability + latency tests (live)", 5, "quality", "sre", "agent",
-                              ["g.live"], ["tests/perf/**"], perf_text))
-        n.append(_gate("g.perf", "Performance thresholds on the live URL", 5, [perf_key], "perf",
-                       fix_targets=[perf_key, *[k for k in code_keys if ".backend." in k]], max_loops=FIX_LOOPS))
-        last = "g.perf"
-    _ = (org, a)
+            node = NodeSpec(key, title, 5, "infrastructure", "devops-engineer", "agent", prev_deps, owns, text)
+        node.params.update({"environment": name, "deploy": True, "cloud": cloud["id"]})
+        n.append(node)
+        n.append(_gate(f"g.infra_verify.{name}", f"Resources exist in {cloud['name']} · {name}", 5, [key],
+                       "infra_verify", cloud=cloud["id"], slug=slug, environment=name, fix_targets=[key],
+                       max_loops=FIX_LOOPS))
+        n.append(_gate(f"g.live.{name}", f"Live URLs respond · {name}", 5, [f"g.infra_verify.{name}"], "live_health",
+                       environment=name, fix_targets=[key], max_loops=FIX_LOOPS))
+        last = f"g.live.{name}"
+        if first:
+            n.append(_gate(f"g.contract.{name}", f"API matches the frozen contract · {name}", 5, [last],
+                           "contract_test", environment=name, fix_targets=backend_keys or [key], max_loops=FIX_LOOPS))
+            last = f"g.contract.{name}"
+            if perf:
+                perf_key = "t18.perf" if numbered else "w5.perf"
+                perf_text = ("Write k6 scripts in tests/perf/: smoke.js (1 user, 1 minute), scalability.js (ramp "
+                             "to 100 virtual users), latency.js (p95 < 500 ms, error rate < 1%). Read BASE_URL from "
+                             "__ENV.BASE_URL. Every script defines thresholds. Add tests/perf/README.md.")
+                title_p = f"Smoke, scalability + latency tests · {name}"
+                if numbered:
+                    n.append(_agent("T18", perf_key, title_p, 5, "quality", "sre", [last], ["tests/perf/**"], perf_text))
+                else:
+                    n.append(NodeSpec(perf_key, title_p, 5, "quality", "sre", "agent", [last], ["tests/perf/**"],
+                                      perf_text))
+                n.append(_gate("g.perf", f"Performance thresholds on the live URL · {name}", 5, [perf_key], "perf",
+                               environment=name, fix_targets=[perf_key, *backend_keys], max_loops=FIX_LOOPS))
+                last = "g.perf"
+        prev_deps = [last]
+    assert last is not None
     return last
+
+
+def compile_ops(op: str, environment: str, cloud: dict[str, Any], slug: str, stack: dict[str, Any],
+                tag: str | None = None) -> list[NodeSpec]:
+    """Ops runs (enterprise.md §5): roll an environment back to a release tag, or destroy it."""
+    owns = [f"deploy/{environment}/**"]
+    nodes: list[NodeSpec] = []
+    if op == "rollback":
+        if not tag:
+            raise ValueError("rollback needs a release tag")
+        nodes.append(NodeSpec(
+            "o.rollback", f"Roll back {environment} to {tag}", 5, "infrastructure", "devops-engineer", "agent", [],
+            owns, f"This working copy is the product at release {tag}. Redeploy exactly this version to "
+                  f"{cloud['name']} environment '{environment}' using the existing infrastructure code and remote "
+                  f"state; do not change infrastructure. Write deploy/{environment}/outputs.json (web_url, api_url, "
+                  f"resources, release: '{tag}').",
+            params={"base_ref": tag, "environment": environment, "deploy": True, "cloud": cloud["id"]}))
+        nodes.append(_gate(f"g.infra_verify.{environment}", f"Resources exist · {environment}", 5, ["o.rollback"],
+                           "infra_verify", cloud=cloud["id"], slug=slug, environment=environment))
+        nodes.append(_gate(f"g.live.{environment}", f"Live URLs respond · {environment}", 5,
+                           [f"g.infra_verify.{environment}"], "live_health", environment=environment))
+    elif op == "destroy":
+        nodes.append(NodeSpec(
+            "o.destroy", f"Destroy {environment}", 5, "infrastructure", "devops-engineer", "agent", [], owns,
+            f"Destroy every resource of environment '{environment}' in {cloud['name']} using the infrastructure code "
+            f"and remote state (e.g. `tofu destroy`). Then write deploy/{environment}/outputs.json as "
+            '{"destroyed": true, "resources": []}.',
+            params={"environment": environment, "deploy": True, "cloud": cloud["id"]}))
+        nodes.append(_gate(f"g.destroyed.{environment}", f"No resources left · {environment}", 5, ["o.destroy"],
+                           "infra_gone", cloud=cloud["id"], slug=slug, environment=environment,
+                           fix_targets=["o.destroy"], max_loops=FIX_LOOPS))
+    else:
+        raise ValueError(f"Unknown ops action {op}")
+    _ = stack
+    validate(nodes)
+    return nodes
 
 
 def _signoff_every_task(nodes: list[NodeSpec]) -> list[NodeSpec]:
@@ -242,7 +317,8 @@ def _signoff_every_task(nodes: list[NodeSpec]) -> list[NodeSpec]:
         node.depends_on = [swap.get(d, d) for d in node.depends_on]
     signoffs = [
         NodeSpec(f"s.{x.key}", f"Sign off: {x.title}"[:230], x.wave, "governance", "approver", "approval", [x.key],
-                 approver="product-owner", required=True)
+                 approver="product-owner", required=True,
+                 params={"fix_targets": [x.key], "max_loops": REVIEW_LOOPS})
         for x in agents
     ]
     return nodes + signoffs
@@ -278,8 +354,11 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
                     sections={f"{SPEC}/brd.md": ["## Objectives", "## Constraints"]}))
     n.append(_agent("T03", "t03.stories", "Features + user stories", 1, "business", "business-analyst", ["t02.brd"],
                     [f"{SPEC}/prd.md"],
-                    "Write prd.md: numbered features (F01..) and user stories with acceptance criteria for each.",
+                    "Write prd.md: a '## Features' section with one '### F01: <name>' heading per feature, and a "
+                    "'## User stories' section with one '### US-01 (F01) …' heading per story. Every feature has at "
+                    "least one story; every story has 'Acceptance criteria:' written as Given / When / Then.",
                     sections={f"{SPEC}/prd.md": ["## Features", "## User stories"]}))
+    n[-1].params["story_files"] = [f"{SPEC}/prd.md"]
     # ---- Design / Security / Infrastructure (W1, parallel)
     if has_ui:
         n.append(_agent("T04", "t04.ux", "UX flows + screen inventory", 1, "design", "ux-designer", ["t03.stories"],
@@ -300,7 +379,7 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
     n.append(_gate("g.analyze", "Spec consistency check", 1, w1, "spec_consistency",
                    required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"],
                    fix_targets=w1, max_loops=FIX_LOOPS))
-    n.append(_approval("a.analyze", "Approve the specification", 1, ["g.analyze"], org, "analyze", a))
+    n.append(_approval("a.analyze", "Approve the specification", 1, ["g.analyze"], org, "analyze", a, fix=w1))
 
     # ---- Contracts (W2, parallel)
     w2 = [
@@ -320,30 +399,37 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
                    required_files=[f"{SPEC}/contracts/openapi.yaml", f"{SPEC}/contracts/schema.sql"]))
     n.append(_gate("g.infra_policy", "Infra code obeys your guidelines", 2, ["t11.iac"], "infra_policy",
                    fix_targets=["t11.iac"], max_loops=FIX_LOOPS))
-    build_dep = _l1_checkpoint(n, "a.contracts", "Approve frozen contracts", 2, ["g.freeze"], a) or "g.freeze"
+    build_dep = _l1_checkpoint(n, "a.contracts", "Approve frozen contracts", 2, ["g.freeze"], a,
+                               fix=[c.key for c in w2]) or "g.freeze"
 
     # ---- Application build (W3, fan-out per lane x feature group)
     numbers = {"backend": "T12", "web": "T13", "mobile": "T14", "ios": "T14", "android": "T14"}
     builds = _build_nodes(lanes, intake, stack, [build_dep], 3, "Build", "t", numbers)
     code_keys = [b.key for b in builds]
     n.extend(builds)
+    review_harness = org.get("models", {}).get("review_harness")
     n.append(_agent("T15", "t15.review", "Code review per lane", 3, "quality", "code-reviewer", code_keys,
                     [f"{SPEC}/reviews/**"],
                     "Review every lane's code against the contracts, guardrails and coding standards. Write one "
                     "file per lane in docs/spec/reviews/<lane>.md listing findings, ending with a line "
                     "'Verdict: APPROVED' or 'Verdict: CHANGES REQUESTED'.", tier="frontier"))
+    if review_harness:
+        n[-1].params["harness"] = review_harness  # independent model family reviews the builders' code
     n.append(_gate("g.review", "Review verdicts", 3, ["t15.review"], "review_verdict",
                    fix_targets=code_keys, max_loops=FIX_LOOPS))
-    after_build = _l1_checkpoint(n, "a.build", "Approve build output", 3, ["g.review"], a) or "g.review"
+    after_build = _l1_checkpoint(n, "a.build", "Approve build output", 3, ["g.review"], a, fix=code_keys) or "g.review"
 
     # ---- Quality (W4)
     n.append(_agent("T16", "t16.e2e", "End-to-end tests per user story", 4, "quality", "qa-lead", [after_build],
                     ["tests/e2e/**"], "Write one end-to-end test per user story against the running stack."))
+    n.append(_gate("g.trace", "Every user story has an end-to-end test", 4, ["t16.e2e"], "traceability",
+                   fix_targets=["t16.e2e"], max_loops=FIX_LOOPS))
     n.append(_gate("g.tests", "Full test suite", 4, ["t16.e2e"], "test_suite", lanes=lanes,
                    fix_targets=[*code_keys, "t16.e2e"], max_loops=FIX_LOOPS))
     n.append(_gate("g.security", "Security + policy scan", 4, [after_build], "security_scan",
                    fix_targets=code_keys, max_loops=FIX_LOOPS))
-    n.append(_approval("a.release", "Approve release", 4, ["g.tests", "g.security"], org, "release", a))
+    n.append(_approval("a.release", "Approve release", 4, ["g.trace", "g.tests", "g.security"], org, "release", a,
+                       fix=[*code_keys, "t16.e2e"]))
 
     # ---- Release (W5-W6): provision -> deploy -> verify resources -> verify live -> performance
     last = _release_tail(n, ["a.release", "g.infra_policy"], intake, stack, org, env, code_keys, numbered=True)
@@ -382,7 +468,7 @@ def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str, env: d
     n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan", fix_targets=keys, max_loops=FIX_LOOPS))
     merge_deps = ["g.tests", "g.security"]
     if not is_bug:
-        n.append(_approval("a.merge", "Approve feature merge", 4, merge_deps, org, "feature_merge", a))
+        n.append(_approval("a.merge", "Approve feature merge", 4, merge_deps, org, "feature_merge", a, fix=keys))
         merge_deps = ["a.merge"]
     n.append(_gate("g.merge", "Auto-merge when all tests pass" if is_bug else "Merge to main", 5, merge_deps, "merge"))
     last = _release_tail(n, ["g.merge"], intake, stack, org, env, keys, numbered=False, perf=False, provision=False)
@@ -423,7 +509,8 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) ->
     n.append(_gate("g.analyze", "Spec consistency check", 1, ["w1.gap"], "spec_consistency",
                    required_files=[f"{SPEC}/prd.md", f"{SPEC}/gap-plan.md"],
                    fix_targets=[*[r.key for r in reverse], "w1.gap"], max_loops=FIX_LOOPS))
-    n.append(_approval("a.gap", "Approve migration plan", 1, ["g.analyze"], org, "gap_plan", a))
+    n.append(_approval("a.gap", "Approve migration plan", 1, ["g.analyze"], org, "gap_plan", a,
+                       fix=[*[r.key for r in reverse], "w1.gap"]))
     n.append(_gate("g.freeze", "Contract freeze v1.0", 2, ["a.gap"], "contract_freeze",
                    required_files=[f"{SPEC}/contracts/openapi.yaml"]))
     builds = _build_nodes(lanes, intake, stack, ["g.freeze"], 3, "Migrate", "w3")

@@ -1,15 +1,17 @@
-"""Parallel graph runner. See docs/specs/architecture.md §4.
+"""Parallel graph runner (architecture.md §4, enterprise.md §3).
 
-Runs in the API process in v0.1. All state is persisted after every transition, so a run survives a restart
-(as `interrupted`) and can be resumed from the portal.
+Runs inside the worker process. All state is persisted after every transition; a worker that restarts resumes the
+runs that were live. Every agent task works in its own Git worktree and every command runs in the task sandbox.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,8 +22,9 @@ from .. import packs, workspace
 from ..db import session_scope
 from ..harness import TaskEnvelope, get_harness
 from ..models import Approval, Event, Node, Project, Run
+from ..notify import notify
 from .gates import GateContext, run_gate
-from .task_checks import out_of_scope, revert_paths, uncommitted, verify_task
+from .task_checks import verify_task
 
 log = logging.getLogger("specloom.runner")
 
@@ -30,6 +33,24 @@ DONE_OK = {"passed", "skipped"}
 TASK_LOOPS = max(1, int(os.environ.get("SPECLOOM_TASK_LOOPS", "3")))
 TIER_ESTIMATE_USD = {"frontier": 1.50, "standard": 0.80, "cheap": 0.10}
 _seq_lock = threading.Lock()
+
+try:  # optional OpenTelemetry (enterprise.md §7)
+    from opentelemetry import trace as _otel_trace
+
+    _tracer = _otel_trace.get_tracer("specloom")
+except ImportError:  # pragma: no cover - optional dependency
+    _tracer = None
+
+
+@contextlib.contextmanager
+def span(name: str, **attrs: Any) -> Iterator[None]:
+    if _tracer is None or not os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        yield
+        return
+    with _tracer.start_as_current_span(name) as sp:  # pragma: no cover - needs a collector
+        for key, value in attrs.items():
+            sp.set_attribute(f"specloom.{key}", value)
+        yield
 
 
 def now() -> datetime:
@@ -62,7 +83,7 @@ class RunManager:
         self._paused: set[int] = set()
         self._cancelled: set[int] = set()
 
-    # ------------------------------------------------------------------ public API
+    # ------------------------------------------------------------------ commands (called by the worker)
 
     def is_active(self, run_id: int) -> bool:
         task = self._tasks.get(run_id)
@@ -84,6 +105,7 @@ class RunManager:
             run.status = "running"
             run.finished_at = None
             run.error = None
+            run.heartbeat_at = now()
         self._wake[run_id] = asyncio.Event()
         self._tasks[run_id] = asyncio.create_task(self._loop(run_id), name=f"run-{run_id}")
 
@@ -93,8 +115,8 @@ class RunManager:
                 if node.status in ("failed", "skipped", "running"):
                     node.status = "pending"
                     node.attempts = 0
-            for appr in s.scalars(select(Approval).where(Approval.run_id == run_id, Approval.status == "rejected")):
-                appr.status = "pending"
+                    if node.handler == "approval":  # a rejected approval is asked again in a new round
+                        node.params = {**(node.params or {}), "round": int((node.params or {}).get("round", 1)) + 1}
         emit_event(run_id, "Run resumed")
         self.start(run_id)
 
@@ -106,6 +128,17 @@ class RunManager:
     def cancel(self, run_id: int) -> None:
         self._cancelled.add(run_id)
         self.notify(run_id)
+
+    def wake(self, run_id: int) -> None:
+        """An approval was decided: nudge a live run, or restart one whose worker went away."""
+        if self.is_active(run_id):
+            self.notify(run_id)
+            return
+        with session_scope() as s:
+            run = s.get(Run, run_id)
+            live = run is not None and run.status in ("waiting", "running", "interrupted")
+        if live:
+            self.start(run_id)
 
     def notify(self, run_id: int) -> None:
         if event := self._wake.get(run_id):
@@ -120,23 +153,14 @@ class RunManager:
         self._tasks.clear()
         self._wake.clear()
 
-    @staticmethod
-    def recover_interrupted() -> int:
-        """Called at startup: runs that were live when the process stopped become `interrupted`."""
-        count = 0
-        with session_scope() as s:
-            for run in s.scalars(select(Run).where(Run.status.in_(("running", "waiting")))):
-                run.status = "interrupted"
-                count += 1
-        return count
-
     # ------------------------------------------------------------------ scheduler loop
 
     async def _loop(self, run_id: int) -> None:
         running: dict[str, asyncio.Task[None]] = {}
         try:
             ctx = self._context(run_id)
-            emit_event(run_id, f"Run started with harness '{ctx['harness_id']}', max {ctx['max_parallel']} parallel")
+            emit_event(run_id, f"Run started with harness '{ctx['harness_id']}', max {ctx['max_parallel']} parallel, "
+                               f"sandbox '{ctx['sandbox']}'")
             while True:
                 if run_id in self._cancelled:
                     for task in running.values():
@@ -146,6 +170,7 @@ class RunManager:
                     return
                 nodes = self._nodes(run_id)
                 self._apply_approvals(run_id, nodes)
+                nodes = self._nodes(run_id)
                 self._propagate_skips(run_id, nodes)
                 status = {n.key: n.status for n in nodes}
 
@@ -166,11 +191,11 @@ class RunManager:
                             continue
                         if not all(status.get(d) in DONE_OK for d in node.depends_on):
                             continue
-                        busy = [o for k, t in running.items() for o in ctx["owns"].get(k, [])]
+                        busy = [o for k in running for o in ctx["owns"].get(k, [])]
                         if node.owns and globs_overlap(node.owns, busy):
                             continue
                         if node.handler == "approval":
-                            self._open_approval(run_id, node)
+                            self._open_approval(run_id, node, ctx)
                             continue
                         self._set_node(run_id, node.key, status="running", started_at=now(),
                                        attempts=node.attempts + 1)
@@ -181,13 +206,14 @@ class RunManager:
                     return
 
                 waiting = any(n.status == "waiting" for n in self._nodes(run_id))
-                self._set_run(run_id, status="waiting" if (waiting and not running) else "running")
+                self._set_run(run_id, status="waiting" if (waiting and not running) else "running",
+                              heartbeat_at=now())
 
                 wake = self._wake[run_id]
                 wake.clear()
                 waiters: set[asyncio.Future[Any]] = set(running.values())
                 waiters.add(asyncio.ensure_future(wake.wait()))
-                done, pending = await asyncio.wait(waiters, timeout=1.5, return_when=asyncio.FIRST_COMPLETED)
+                _done, pending = await asyncio.wait(waiters, timeout=1.5, return_when=asyncio.FIRST_COMPLETED)
                 for fut in pending:
                     if fut not in running.values():
                         fut.cancel()
@@ -217,130 +243,154 @@ class RunManager:
         async def emit(level: str, message: str) -> None:
             await asyncio.to_thread(emit_event, run_id, message, level, key)
 
-        product_dir: Path = ctx["product_dir"]
-        if n["handler"] == "gate":
-            await emit("info", f"Gate started: {n['title']}")
-            gate_ctx = GateContext(
-                product_dir=product_dir, source_dir=ctx["source_dir"],
-                params={**(n["params"] or {}), "features": ctx["product"].get("features", [])},
-                stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"],
-                simulated=ctx["harness_id"] == "simulated", branch=ctx["branch"],
-                run_results={x.key: x.status for x in self._nodes(run_id)},
-            )
-            try:
-                result = await run_gate(n["check"] or "", gate_ctx, emit)
-            except Exception as exc:  # gates fail closed
-                result = type("R", (), {"ok": False, "summary": f"Gate error: {exc}"})()
-            if self._stale(run_id, key):
-                return
-            if result.ok:
-                self._set_node(run_id, key, status="passed", summary=result.summary, finished_at=now())
-                await emit("info", f"Gate passed: {result.summary}")
-                return
-            await emit("error", f"Gate failed: {result.summary}")
-            loop = await asyncio.to_thread(self._start_fix_loop, run_id, key, result.summary)
-            if loop:
-                await emit("warn", loop)
-                return
-            has_loop = bool((n["params"] or {}).get("fix_targets"))
-            self._set_node(run_id, key, status="failed", finished_at=now(),
-                           summary=result.summary + (" (no fix loops left)" if has_loop else ""))
-            if has_loop:
-                await emit("error", "Converge loop exhausted: no fix loops left, the run stops here")
-            return
+        with span("task", run_id=run_id, key=key, handler=n["handler"]):
+            if n["handler"] == "gate":
+                await self._run_gate(run_id, key, n, ctx, emit)
+            else:
+                await self._run_agent(run_id, key, n, ctx, emit)
 
-        # agent node: do -> check -> fix loop (architecture.md §4.7)
-        harness = get_harness(ctx["harness_id"])
-        simulated = ctx["harness_id"] == "simulated"
+    async def _run_gate(self, run_id: int, key: str, n: dict[str, Any], ctx: dict[str, Any], emit) -> None:
+        product_dir: Path = ctx["product_dir"]
+        await emit("info", f"Gate started: {n['title']}")
+        gate_ctx = GateContext(
+            product_dir=product_dir, source_dir=ctx["source_dir"],
+            params={**(n["params"] or {}), "features": ctx["product"].get("features", [])},
+            stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"],
+            simulated=ctx["harness_id"] == "simulated", branch=ctx["branch"],
+            run_results={x.key: x.status for x in self._nodes(run_id)},
+        )
+        try:
+            result = await run_gate(n["check"] or "", gate_ctx, emit)
+        except Exception as exc:  # gates fail closed
+            result = type("R", (), {"ok": False, "summary": f"Gate error: {exc}"})()
+        if self._stale(run_id, key):
+            return
+        if result.ok:
+            if n["check"] == "merge":
+                self._set_run(run_id, work_ref="main")
+            self._set_node(run_id, key, status="passed", summary=result.summary, finished_at=now())
+            await emit("info", f"Gate passed: {result.summary}")
+            return
+        await emit("error", f"Gate failed: {result.summary}")
+        loop = await asyncio.to_thread(self._start_fix_loop, run_id, key, result.summary)
+        if loop:
+            await emit("warn", loop)
+            return
+        has_loop = bool((n["params"] or {}).get("fix_targets"))
+        self._set_node(run_id, key, status="failed", finished_at=now(),
+                       summary=result.summary + (" (no fix loops left)" if has_loop else ""))
+        if has_loop:
+            await emit("error", "Converge loop exhausted: no fix loops left, the run stops here")
+
+    def _pick_harness(self, n: dict[str, Any], ctx: dict[str, Any]):
+        wanted = (n["params"] or {}).get("harness")
+        if wanted and wanted != ctx["harness_id"] and ctx["harness_id"] != "simulated":
+            try:
+                candidate = get_harness(wanted)
+                if candidate.available()[0]:
+                    return candidate, wanted, None
+                note = f"Review harness '{wanted}' not ready; using '{ctx['harness_id']}'"
+                return get_harness(ctx["harness_id"]), ctx["harness_id"], note
+            except KeyError:
+                pass
+        return get_harness(ctx["harness_id"]), ctx["harness_id"], None
+
+    async def _run_agent(self, run_id: int, key: str, n: dict[str, Any], ctx: dict[str, Any], emit) -> None:
+        """Do -> check -> fix loop (architecture.md §4.7) inside a private worktree (enterprise.md §3)."""
+        product_dir: Path = ctx["product_dir"]
+        harness, harness_id, note = self._pick_harness(n, ctx)
+        if note:
+            await emit("warn", note)
+        elif harness_id != ctx["harness_id"]:
+            await emit("info", f"Independent review by harness '{harness_id}'")
+        simulated = harness_id == "simulated"
         base_params = dict(n["params"] or {})
+        target = self._work_ref(run_id)
+        base_ref = base_params.get("base_ref") or target
         gate_feedback = base_params.get("feedback")
         problems: list[str] = []
         summary = ""
-        for loop_no in range(1, TASK_LOOPS + 1):
-            if not simulated:
-                estimate = TIER_ESTIMATE_USD.get(n["tier"], 0.8)
-                spent = self._spent(run_id)
-                if spent + estimate > ctx["budget_usd"]:
-                    self._set_node(run_id, key, status="failed", finished_at=now(),
-                                   summary=f"Budget governor: ${spent:.2f} spent + ~${estimate:.2f} > ${ctx['budget_usd']:.2f}")
-                    await emit("error", "Budget exceeded; task not started (Article IX)")
+        wt, branch = await asyncio.to_thread(workspace.create_worktree, product_dir, key, base_ref)
+        try:
+            for loop_no in range(1, TASK_LOOPS + 1):
+                if not simulated:
+                    estimate = TIER_ESTIMATE_USD.get(n["tier"], 0.8)
+                    spent = self._spent(run_id)
+                    if spent + estimate > ctx["budget_usd"]:
+                        self._set_node(run_id, key, status="failed", finished_at=now(),
+                                       summary=f"Budget governor: ${spent:.2f} spent + ~${estimate:.2f} > "
+                                               f"${ctx['budget_usd']:.2f}")
+                        await emit("error", "Budget exceeded; task not started (Article IX)")
+                        return
+                feedback = "\n\n".join(filter(None, [
+                    gate_feedback,
+                    (f"Your previous attempt (loop {loop_no - 1}/{TASK_LOOPS}) did not pass its acceptance checks:\n"
+                     + "\n".join(f"- {p}" for p in problems)) if problems else None,
+                ]))
+                params = {**base_params, "feedback": feedback or None}
+                envelope = TaskEnvelope(
+                    node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=n["tier"],
+                    instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"],
+                    stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"], params=params,
+                    extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
+                )
+                if loop_no > 1:
+                    await emit("warn", f"Task loop {loop_no}/{TASK_LOOPS}: fixing {len(problems)} problem(s)")
+                try:
+                    result = await harness.run(envelope, wt, emit)
+                except Exception as exc:
+                    await emit("error", f"Harness error: {exc}")
+                    self._fail_or_retry(run_id, key, f"Harness error: {exc}")
                     return
-            feedback = "\n\n".join(filter(None, [
-                gate_feedback,
-                (f"Your previous attempt (loop {loop_no - 1}/{TASK_LOOPS}) did not pass its acceptance checks:\n"
-                 + "\n".join(f"- {p}" for p in problems)) if problems else None,
-            ]))
-            params = {**base_params, "feedback": feedback} if feedback else {**base_params, "feedback": None}
-            envelope = TaskEnvelope(
-                node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=n["tier"],
-                instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"], stack=ctx["stack"],
-                guardrails=ctx["guardrails"], org=ctx["org"], params=params,
-                extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
-            )
-            if loop_no > 1:
-                await emit("warn", f"Task loop {loop_no}/{TASK_LOOPS}: fixing {len(problems)} problem(s)")
-            try:
-                result = await harness.run(envelope, product_dir, emit)
-            except Exception as exc:
-                await emit("error", f"Harness error: {exc}")
-                self._fail_or_retry(run_id, key, f"Harness error: {exc}")
+                self._charge(run_id, key, result.cost_usd, n["tier"], simulated)
+                if self._stale(run_id, key):
+                    await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")
+                    return
+                summary = result.summary
+                if not result.ok:
+                    problems = [f"The agent reported a failure: {result.summary[:1500]}"]
+                else:
+                    problems = await verify_task(wt, n["owns"] or [], base_params, ctx["stack"], n["lane"],
+                                                 simulated)
+                self._record_loops(run_id, key, loop_no)
+                if problems:
+                    for p in problems[:5]:
+                        await emit("warn", f"Check failed: {p[:400]}")
+                    continue
+                merged, dropped, conflicts = await workspace.finish_task(
+                    product_dir, wt, branch, target, n["owns"] or [], f"feat({n['lane']}): {n['title']}"[:200])
+                if dropped:
+                    await emit("warn", f"Dropped {len(dropped)} change(s) outside owned paths: {', '.join(dropped[:5])}")
+                if conflicts:
+                    problems = [f"Your work conflicted with work merged meanwhile in: {', '.join(conflicts[:10])}. "
+                                "You now have a fresh copy of the latest version; redo your change on top of it."]
+                    await emit("warn", problems[0])
+                    await asyncio.to_thread(workspace.remove_worktree, product_dir, wt, branch)
+                    wt, branch = await asyncio.to_thread(workspace.create_worktree, product_dir, key, target)
+                    continue
+                self._set_node(run_id, key, status="passed", finished_at=now(),
+                               summary=(f"Passed its checks on loop {loop_no}/{TASK_LOOPS}.\n" + summary)[:4000])
+                await emit("info", f"Done on loop {loop_no}/{TASK_LOOPS}{' (merged)' if merged else ''}: {n['title']}")
                 return
-            self._add_cost(run_id, key, result.cost_usd)
-            if self._stale(run_id, key):
-                await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")
-                return
-            summary = result.summary
-            if not result.ok:
-                problems = [f"The agent reported a failure: {result.summary[:1500]}"]
-            else:
-                problems = await verify_task(product_dir, n["owns"] or [], base_params, ctx["stack"], n["lane"],
-                                             simulated)
-            self._record_loops(run_id, key, loop_no)
-            if problems:
-                for p in problems[:5]:
-                    await emit("warn", f"Check failed: {p[:400]}")
-                continue
-            committed, stray = await self._commit_owned(run_id, product_dir, n["owns"] or [],
-                                                        f"feat({n['lane']}): {n['title']}"[:200])
-            if stray:
-                await emit("warn", f"Reverted {len(stray)} change(s) outside owned paths: {', '.join(stray[:5])}")
-            self._set_node(run_id, key, status="passed", finished_at=now(),
-                           summary=(f"Passed its checks on loop {loop_no}/{TASK_LOOPS}.\n" + summary)[:4000])
-            await emit("info", f"Done on loop {loop_no}/{TASK_LOOPS}{' (committed)' if committed else ''}: {n['title']}")
-            return
-        detail = "\n".join(f"- {p[:600]}" for p in problems)
-        self._set_node(run_id, key, status="failed", finished_at=now(), attempts=999,
-                       summary=f"Still failing after {TASK_LOOPS} task loops:\n{detail}")
-        await emit("error", f"Task loop exhausted after {TASK_LOOPS} attempts; the run stops here")
+            detail = "\n".join(f"- {p[:600]}" for p in problems)
+            self._set_node(run_id, key, status="failed", finished_at=now(), attempts=999,
+                           summary=f"Still failing after {TASK_LOOPS} task loops:\n{detail}")
+            await emit("error", f"Task loop exhausted after {TASK_LOOPS} attempts; the run stops here")
+        finally:
+            await asyncio.to_thread(workspace.remove_worktree, product_dir, wt, branch)
 
-    async def _commit_owned(self, run_id: int, product_dir: Path, owns: list[str], message: str) -> tuple[bool, list[str]]:
-        """Revert changes no running task owns, then commit this task's owned paths."""
-        async with workspace._commit_lock:
-            changed = await asyncio.to_thread(uncommitted, product_dir)
-            allowed = [o for node in self._nodes(run_id) if node.status == "running" for o in (node.owns or [])]
-            stray = out_of_scope(changed, allowed + owns)
-            if stray:
-                await asyncio.to_thread(revert_paths, product_dir, stray)
-            committed = await asyncio.to_thread(workspace._commit_sync, product_dir, owns, message)
-        return committed, stray
-
-    @staticmethod
-    def _record_loops(run_id: int, key: str, loop_no: int) -> None:
-        with session_scope() as s:
-            node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
-            if node is not None:
-                node.params = {**(node.params or {}), "task_loops_used": loop_no}
+    # ------------------------------------------------------------------ loops
 
     def _stale(self, run_id: int, key: str) -> bool:
         """True when a fix loop reset this node while it was running; its result must be discarded."""
         return self._nodes_status(run_id, key) != "running"
 
-    def _start_fix_loop(self, run_id: int, gate_key: str, failure: str) -> str | None:
-        """Converge loop (architecture.md §4.6). Returns an event message, or None if no loop is possible."""
+    def _start_fix_loop(self, run_id: int, origin_key: str, failure: str, who: str | None = None) -> str | None:
+        """Converge loop (architecture.md §4.6). Also used when a reviewer requests changes (enterprise.md §6)."""
         with session_scope() as s:
             nodes = {n.key: n for n in s.scalars(select(Node).where(Node.run_id == run_id))}
-            gate = nodes[gate_key]
-            params = dict(gate.params or {})
+            origin = nodes[origin_key]
+            params = dict(origin.params or {})
             targets = [t for t in params.get("fix_targets", []) if t in nodes]
             used, limit = int(params.get("loops_used", 0)), int(params.get("max_loops", 0))
             if not targets or used >= limit:
@@ -356,22 +406,26 @@ class RunManager:
                     if child not in reset:
                         reset.add(child)
                         frontier.append(child)
-            feedback = f"Loop {loop_no}/{limit} — gate '{gate.title}' failed:\n{failure[:3000]}"
+            reset.add(origin_key)
+            source = f"reviewer {who} requested changes" if who else f"gate '{origin.title}' failed"
+            feedback = f"Loop {loop_no}/{limit} — {source}:\n{failure[:3000]}"
             for key in reset:
                 node = nodes[key]
                 node.status = "pending"
                 node.attempts = 0
                 node.finished_at = None
+                p = dict(node.params or {})
                 if key in targets:
-                    node.params = {**(node.params or {}), "feedback": feedback}
-                    node.summary = f"Sent back by fix loop {loop_no}/{limit}"
+                    p["feedback"] = feedback
+                    node.summary = f"Sent back by {'review' if who else 'fix'} loop {loop_no}/{limit}"
                 if node.handler == "approval":
-                    for appr in s.scalars(select(Approval).where(Approval.run_id == run_id, Approval.node_key == key)):
-                        s.delete(appr)
-            gate.params = {**params, "loops_used": loop_no}
-            gate.summary = f"Fix loop {loop_no}/{limit}: {failure[:500]}"
-        return (f"Fix loop {loop_no}/{limit}: sending the failure back to {len(targets)} task(s) "
-                f"({', '.join(sorted(targets)[:6])}); {len(reset)} task(s) will re-run")
+                    p["round"] = int(p.get("round", 1)) + 1
+                node.params = p
+            origin.params = {**(origin.params or {}), "loops_used": loop_no}
+            origin.summary = f"{'Changes requested' if who else 'Fix loop'} {loop_no}/{limit}: {failure[:500]}"
+        kind = "Review loop" if who else "Fix loop"
+        return (f"{kind} {loop_no}/{limit}: sending {'the reviewer comments' if who else 'the failure'} back to "
+                f"{len(targets)} task(s) ({', '.join(sorted(targets)[:6])}); {len(reset)} task(s) will re-run")
 
     def _fail_or_retry(self, run_id: int, key: str, summary: str) -> None:
         with session_scope() as s:
@@ -390,38 +444,73 @@ class RunManager:
                 retry = False
         emit_event(run_id, "Retrying task" if retry else "Task failed after retries", "warn" if retry else "error", key)
 
-    # ------------------------------------------------------------------ approvals & skips
+    # ------------------------------------------------------------------ approvals (reviews over time)
 
-    def _open_approval(self, run_id: int, node: Node) -> None:
+    @staticmethod
+    def _round(node: Node) -> int:
+        return int((node.params or {}).get("round", 1))
+
+    def _evidence(self, run_id: int, ctx: dict[str, Any]) -> dict[str, Any]:
+        product_dir: Path = ctx["product_dir"]
+        ref = self._work_ref(run_id)
+        with session_scope() as s:
+            previous = [a.evidence for a in s.scalars(
+                select(Approval).where(Approval.run_id == run_id, Approval.status == "approved").order_by(Approval.id)
+            ) if a.evidence]
+        base = previous[-1].get("head") if previous else None
+        files = workspace.diff_stat(product_dir, base, ref)
+        statuses = {n.key: n.status for n in self._nodes(run_id) if n.handler == "gate"}
+        return {
+            "base": base, "head": workspace.head(product_dir, ref), "files": files[:300],
+            "spec_files": [f["file"] for f in files if f["file"].startswith("docs/spec/")],
+            "gates": statuses, "spent_usd": round(self._spent(run_id), 4),
+        }
+
+    def _open_approval(self, run_id: int, node: Node, ctx: dict[str, Any]) -> None:
         if not node.required:
             self._set_node(run_id, node.key, status="passed", finished_at=now(),
                            summary="Auto-approved: not required at this autonomy level / Org Profile")
             emit_event(run_id, f"Auto-approved: {node.title}", node_key=node.key)
             return
+        rnd = self._round(node)
+        evidence = self._evidence(run_id, ctx)
         with session_scope() as s:
-            existing = s.scalar(select(Approval).where(Approval.run_id == run_id, Approval.node_key == node.key))
+            existing = s.scalar(select(Approval).where(Approval.run_id == run_id, Approval.node_key == node.key,
+                                                       Approval.round == rnd))
             if existing is None:
-                s.add(Approval(run_id=run_id, node_key=node.key, title=node.title,
+                s.add(Approval(run_id=run_id, node_key=node.key, title=node.title, round=rnd, evidence=evidence,
                                approver_role=node.approver or "approver"))
         self._set_node(run_id, node.key, status="waiting")
-        emit_event(run_id, f"Waiting for approval ({node.approver}): {node.title}", "warn", node.key)
+        emit_event(run_id, f"Waiting for approval ({node.approver}, round {rnd}): {node.title}", "warn", node.key)
+        notify("approval", f"Approval needed ({node.approver}): {node.title} — {ctx['product']['name']}", run_id)
 
     def _apply_approvals(self, run_id: int, nodes: list[Node]) -> None:
-        waiting = {n.key for n in nodes if n.status == "waiting"}
+        waiting = {n.key: n for n in nodes if n.status == "waiting"}
         if not waiting:
             return
+        decisions: list[tuple[str, Approval]] = []
         with session_scope() as s:
-            for appr in s.scalars(select(Approval).where(Approval.run_id == run_id)):
-                if appr.node_key not in waiting or appr.status == "pending":
-                    continue
-                node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == appr.node_key))
-                assert node is not None
-                node.status = "passed" if appr.status == "approved" else "failed"
-                node.summary = f"{appr.status.capitalize()}{': ' + appr.comment if appr.comment else ''}"
-                node.finished_at = now()
-        for n in nodes:
-            if n.key in waiting:
-                n.status = self._nodes_status(run_id, n.key)
+            for key, node in waiting.items():
+                appr = s.scalar(select(Approval).where(Approval.run_id == run_id, Approval.node_key == key,
+                                                       Approval.round == self._round(node)))
+                if appr is not None and appr.status != "pending":
+                    s.expunge(appr)
+                    decisions.append((key, appr))
+        for key, appr in decisions:
+            who = appr.decided_by or "a reviewer"
+            if appr.status == "approved":
+                self._set_node(run_id, key, status="passed", finished_at=now(),
+                               summary=f"Approved by {who}{': ' + appr.comment if appr.comment else ''}")
+            elif appr.status == "changes_requested":
+                message = self._start_fix_loop(run_id, key, appr.comment or "(no comment)", who=who)
+                if message:
+                    emit_event(run_id, message, "warn", key)
+                else:
+                    self._set_node(run_id, key, status="failed", finished_at=now(),
+                                   summary=f"Changes requested by {who}, but no review loops left: {appr.comment}")
+            else:
+                self._set_node(run_id, key, status="failed", finished_at=now(),
+                               summary=f"Rejected by {who}{': ' + appr.comment if appr.comment else ''}")
 
     def _propagate_skips(self, run_id: int, nodes: list[Node]) -> None:
         status = {n.key: n.status for n in nodes}
@@ -438,6 +527,8 @@ class RunManager:
     # ------------------------------------------------------------------ persistence helpers
 
     def _context(self, run_id: int) -> dict[str, Any]:
+        from ..sandbox import get_sandbox
+
         with session_scope() as s:
             run = s.get(Run, run_id)
             assert run is not None
@@ -450,6 +541,7 @@ class RunManager:
                 "max_parallel": run.max_parallel,
                 "budget_usd": run.budget_usd,
                 "branch": run.branch,
+                "sandbox": get_sandbox().mode,
                 "product_dir": Path(project.workspace_path),
                 "source_dir": Path(intake["_source_dir"]) if intake.get("_source_dir") else None,
                 "product": {"name": project.name, "door": project.door, **intake},
@@ -458,6 +550,12 @@ class RunManager:
                 "org": packs.get_org_profile(project.org_profile),
                 "owns": {n.key: list(n.owns or []) for n in nodes},
             }
+
+    @staticmethod
+    def _work_ref(run_id: int) -> str:
+        with session_scope() as s:
+            run = s.get(Run, run_id)
+            return (run.work_ref or run.branch or "main") if run else "main"
 
     @staticmethod
     def _nodes(run_id: int) -> list[Node]:
@@ -486,13 +584,25 @@ class RunManager:
                 setattr(run, name, value)
 
     @staticmethod
+    def _record_loops(run_id: int, key: str, loop_no: int) -> None:
+        with session_scope() as s:
+            node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
+            if node is not None:
+                node.params = {**(node.params or {}), "task_loops_used": loop_no}
+
+    @staticmethod
     def _spent(run_id: int) -> float:
         with session_scope() as s:
             run = s.get(Run, run_id)
             return float(run.spent_usd) if run else 0.0
 
     @staticmethod
-    def _add_cost(run_id: int, key: str, cost: float) -> None:
+    def _charge(run_id: int, key: str, cost: float, tier: str, simulated: bool) -> None:
+        """Record cost; when a real harness reports none, charge the tier estimate and flag the run."""
+        estimated = False
+        if not cost and not simulated:
+            cost = TIER_ESTIMATE_USD.get(tier, 0.8)
+            estimated = True
         if not cost:
             return
         with session_scope() as s:
@@ -500,14 +610,18 @@ class RunManager:
             node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
             if run:
                 run.spent_usd = float(run.spent_usd) + cost
+                if estimated:
+                    run.cost_estimated = True
             if node:
                 node.cost_usd = float(node.cost_usd) + cost
 
     def _finish(self, run_id: int, status: str, error: str | None, final: bool = True) -> None:
-        self._set_run(run_id, status=status, error=error, finished_at=now() if final else None)
+        self._set_run(run_id, status=status, error=error, finished_at=now() if final else None, heartbeat_at=now())
         messages = {"passed": "Run completed successfully", "failed": f"Run failed. {error or ''}",
                     "cancelled": "Run cancelled", "paused": "Run paused"}
         emit_event(run_id, messages.get(status, status), "error" if status == "failed" else "info")
+        if status in ("passed", "failed"):
+            notify(f"run_{status}", messages[status], run_id)
 
 
 manager = RunManager()

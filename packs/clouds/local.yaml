@@ -10,3 +10,4 @@ deploy: |
   api_url http://localhost:8081/health.
 verify: "docker compose ps --status running --quiet"
 url_host_rewrite: host.docker.internal   # the API container reaches host ports through this name
+state_backend: No infrastructure state is needed for the local target.

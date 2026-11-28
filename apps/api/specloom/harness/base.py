@@ -52,10 +52,12 @@ CONSTITUTION_BRIEF = """\
 - Every behaviour you add has tests. Never weaken or delete existing tests.
 - Never write secrets. Use environment variables and update .env.example with placeholders.
 - The product must never import, reference or depend on SpecLoom.
+- Do not run git commit, push or branch commands: SpecLoom commits and merges your owned paths for you.
+- Never commit infrastructure state or secrets: *.tfstate, .terraform/, *.tfvars, .env files.
 """
 
 
-def render_prompt(task: TaskEnvelope) -> str:
+def render_prompt(task: TaskEnvelope, visible_dirs: list[str] | None = None) -> str:
     """One instruction block shared by every harness, so behaviour is consistent across vendors."""
     product = task.product
     layers = task.stack.get("layers", {})
@@ -66,7 +68,7 @@ def render_prompt(task: TaskEnvelope) -> str:
     standards = task.org.get("standards", {})
     features = task.params.get("features") or product.get("features") or []
     feature_text = "\n".join(f"  - {f}" for f in features) or "  - (see docs/spec/prd.md)"
-    extra = "\n".join(f"  - {p}" for p in task.extra_dirs)
+    extra = "\n".join(f"  - {p}" for p in (visible_dirs if visible_dirs is not None else task.extra_dirs))
     raw_guidelines = (product.get("guidelines_text") or "").strip()
     guidelines_block = (
         f"# The company's own infra & security guidelines (override the defaults above)\n"

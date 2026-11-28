@@ -1,0 +1,41 @@
+"use client";
+
+import { useState } from "react";
+import { api, ApiError, Me, setToken } from "@/lib/api";
+
+export default function SignIn() {
+  const [token, setValue] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit() {
+    setError(null);
+    setToken(token.trim());
+    try {
+      const me = await api<Me>("/auth/me");
+      const next = new URLSearchParams(window.location.search).get("next") || "/";
+      window.location.href = next.startsWith("/") ? next : "/";
+      return me;
+    } catch (e) {
+      setToken(null);
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
+  return (
+    <div style={{ maxWidth: 520, margin: "4rem auto" }} className="card stack">
+      <h1>Sign in to SpecLoom</h1>
+      <p className="muted">
+        Paste the personal access token your SpecLoom admin gave you. It starts with <code>slt_</code> and is kept only
+        for this browser tab. If your company uses single sign-on, open SpecLoom through the SSO address instead.
+      </p>
+      {error && <div className="alert alert-err">{error}</div>}
+      <label className="field">
+        <span>Access token</span>
+        <input type="text" value={token} onChange={(e) => setValue(e.target.value)} placeholder="slt_…" autoComplete="off" />
+      </label>
+      <button className="btn btn-primary btn-lg" onClick={submit} disabled={!token.trim()}>
+        Sign in
+      </button>
+    </div>
+  );
+}

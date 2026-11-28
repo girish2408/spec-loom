@@ -8,15 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import re
 from pathlib import Path
 from typing import Any
 
-from .. import workspace
 from .gates import _sh
-
-# Files gates write themselves; never counted as an agent's out-of-scope change.
-GATE_WRITTEN = ["docs/spec/VERSION", "docs/spec/contracts/VERSION", "docs/spec/compliance-report.md",
-                "docs/spec/assessment/**"]
 
 
 def _owned(rel: str, patterns: list[str]) -> bool:
@@ -45,50 +41,70 @@ def check_outputs(product_dir: Path, owns: list[str]) -> list[str]:
     return problems
 
 
+MIN_SECTION_WORDS = 40
+FEATURE_RE = re.compile(r"\bF(\d{2,3})\b")
+STORY_RE = re.compile(r"\bUS-(\d{2,3})\b")
+
+
+def section_bodies(text: str) -> dict[str, str]:
+    """Map each markdown heading line (lower-case) to the text under it, up to the next heading of any level."""
+    bodies: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            current = line.strip().lower()
+            bodies.setdefault(current, [])
+        elif current is not None:
+            bodies[current].append(line)
+    return {k: "\n".join(v) for k, v in bodies.items()}
+
+
 def check_sections(product_dir: Path, sections: dict[str, list[str]]) -> list[str]:
+    """Required headings exist AND carry real content (enterprise.md §4)."""
     problems: list[str] = []
     for rel, headings in (sections or {}).items():
         path = product_dir / rel
         if not path.is_file():
             continue  # already reported by check_outputs
-        lines = [ln.strip().lower() for ln in path.read_text("utf-8", errors="replace").splitlines()]
+        bodies = section_bodies(path.read_text("utf-8", errors="replace"))
         for heading in headings:
-            if not any(ln.startswith(heading.lower()) for ln in lines):
+            match = next((k for k in bodies if k.startswith(heading.lower())), None)
+            if match is None:
                 problems.append(f"`{rel}` is missing the section `{heading}`.")
+                continue
+            words = len(re.findall(r"\w+", bodies[match]))
+            nested = [k for k in bodies if k.startswith("#" * (heading.count("#") + 1) + " ")]
+            if words < MIN_SECTION_WORDS and not nested:
+                problems.append(f"`{rel}` section `{heading}` has only {words} words; write at least "
+                                f"{MIN_SECTION_WORDS} words of real content.")
     return problems
 
 
-def uncommitted(product_dir: Path) -> list[str]:
-    out = workspace.git(product_dir, "status", "--porcelain", "--untracked-files=all", check=False).stdout
-    paths: list[str] = []
-    for line in out.splitlines():
-        rel = line[3:].strip().strip('"')
-        if " -> " in rel:
-            rel = rel.split(" -> ", 1)[1]
-        if rel:
-            paths.append(rel)
-    return paths
-
-
-def out_of_scope(paths: list[str], allowed: list[str]) -> list[str]:
-    """Changed files that no running task owns.
-
-    Order matters: take `paths` first, then read who is running. Any file in `paths` was written by a task that
-    is still `running` (tasks only stop running after they commit, and committing needs the lock we hold).
-    """
-    return [p for p in paths if not _owned(p, allowed + GATE_WRITTEN)]
-
-
-def revert_paths(product_dir: Path, paths: list[str]) -> None:
-    """Undo an agent's changes outside its owned paths (Constitution Article IV)."""
-    for rel in paths:
-        tracked = workspace.git(product_dir, "ls-files", "--error-unmatch", "--", rel, check=False).returncode == 0
-        if tracked:
-            workspace.git(product_dir, "checkout", "--", rel, check=False)
-        else:
-            target = (product_dir / rel).resolve()
-            if product_dir.resolve() in target.parents and target.is_file():
-                target.unlink()
+def check_stories(product_dir: Path, rel: str) -> list[str]:
+    """Every feature F.. has a story US-.., and every story has acceptance criteria."""
+    path = product_dir / rel
+    if not path.is_file():
+        return []
+    text = path.read_text("utf-8", errors="replace")
+    features = sorted(set(FEATURE_RE.findall(text)))
+    stories = sorted(set(STORY_RE.findall(text)))
+    problems: list[str] = []
+    if not features:
+        problems.append(f"`{rel}` lists no features with ids F01, F02, …")
+    if not stories:
+        problems.append(f"`{rel}` lists no user stories with ids US-01, US-02, …")
+        return problems
+    story_blocks = {story: m.group(1) for story in stories
+                    if (m := re.search(rf"\bUS-{story}\b(.*?)(?=\bUS-\d{{2,3}}\b|\Z)", text, re.S))}
+    covered = {f for block in story_blocks.values() for f in FEATURE_RE.findall(block)}
+    for feature in features:
+        if feature not in covered:
+            problems.append(f"Feature F{feature} is not referenced by any user story (write e.g. 'US-07 (F{feature})').")
+    for story in stories:
+        block = re.search(rf"\bUS-{story}\b(.*?)(?=\bUS-\d{{2,3}}\b|\Z)", text, re.S)
+        if block and not re.search(r"acceptance|given .* when .* then", block.group(1), re.I | re.S):
+            problems.append(f"Story US-{story} has no acceptance criteria.")
+    return problems
 
 
 async def check_lane_commands(product_dir: Path, stack: dict[str, Any], lane: str) -> list[str]:
@@ -112,6 +128,8 @@ async def verify_task(
 ) -> list[str]:
     problems = await asyncio.to_thread(check_outputs, product_dir, owns)
     problems += await asyncio.to_thread(check_sections, product_dir, params.get("sections") or {})
+    for rel in params.get("story_files") or []:
+        problems += await asyncio.to_thread(check_stories, product_dir, rel)
     code_lane = lane in stack.get("lanes", {}) and lane not in ("docs", "infra")
     if not problems and code_lane and not simulated:
         problems += await check_lane_commands(product_dir, stack, lane)

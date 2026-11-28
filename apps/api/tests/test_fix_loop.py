@@ -68,8 +68,10 @@ def test_loop_gives_up_after_max_loops(isolated_env, leaky):
         run_id = client.post("/projects", json={**NEW, "autonomy": "L3", "features": ["Book slot"]}).json()["run_id"]
         client.post(f"/runs/{run_id}/actions", json={"action": "start"})
         detail = _wait(client, run_id, {"passed", "failed"}, timeout=120)
-        assert detail["run"]["status"] == "failed"
         events = client.get(f"/runs/{run_id}/events/list?limit=2000").json()
+        trail = [(e["node_key"], e["message"][:160]) for e in events
+                 if (e["node_key"] or "").startswith(("g.security", "t12")) or "loop" in e["message"].lower()]
+        assert detail["run"]["status"] == "failed", trail
         assert any("Fix loop 3/3" in e["message"] for e in events)
         assert any("no fix loops left" in e["message"] for e in events)
         backend_events = [e["message"] for e in events if (e["node_key"] or "").startswith("t12.backend")]

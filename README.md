@@ -9,7 +9,9 @@ infrastructure, security and coding rules as automated gates.
 
 Everything is driven from a web portal. Users never need a terminal.
 
-> Status: **v0.1 — local-first foundation.** Runs on one machine. The cloud runner is on the roadmap.
+> Status: **v0.3 — enterprise preview.** Separate control and execution planes, a sandbox per task, SSO/roles,
+> audit log, environments with promotion, rollback and destroy, reviews with request-changes, metrics and a benchmark suite.
+> Runs on one machine or one VM; a hosted control plane with customer-side workers is next.
 
 ---
 
@@ -59,11 +61,13 @@ Requirements: Docker Desktop (or Docker Engine + Compose v2), 8 GB RAM.
 ```bash
 git clone https://github.com/girish2408/spec-loom.git
 cd spec-loom
-cp .env.example .env        # add API keys for the harnesses you want (optional for a demo)
-docker compose up --build
+cp .env.example .env        # set SPECLOOM_BOOTSTRAP_ADMIN_TOKEN, plus model / cloud keys you want
+docker compose up --build   # db, api (control plane), worker (execution plane), sandbox image, web
 ```
 
-Open **http://localhost:3000**. That is the last command you need.
+Open **http://localhost:3000**, sign in with the bootstrap token, create personal tokens for your team in
+**Settings**, then remove the bootstrap token. For company SSO: `docker compose --profile sso up` with
+`SPECLOOM_AUTH=proxy` (see `.env.example`).
 
 1. Read **Overview** and **Learn** in the portal (2 minutes).
 2. Click **Start a project**, pick a door, fill in the form.
@@ -88,17 +92,35 @@ back to the tasks that can fix it and re-runs them — up to 3 times — before 
 
 See [docs/specs/architecture.md](docs/specs/architecture.md) for the full design.
 
+## Architecture at a glance
+
+```text
+Browser ─► [SSO proxy] ─► Portal ─► API (control plane: roles, audit, commands; no keys, no code execution)
+                                      │
+                                   Postgres
+                                      │
+                       Worker (execution plane) ── one sandbox container per task, only the keys it needs
+                                      │
+                    Product repo (own folder, worktree per task) ─► staging ─► [promotion review] ─► production
+```
+
+Details: [docs/specs/enterprise.md](docs/specs/enterprise.md) · [SECURITY.md](SECURITY.md) ·
+[benchmarks/](benchmarks/README.md)
+
 ## Repository layout
 
 ```text
 spec-loom/
 ├── apps/
-│   ├── api/                 # FastAPI: projects, runs, live events, approvals; graph compiler; parallel runner
-│   └── web/                 # Next.js portal: overview, learn, intake wizard, live board, settings
+│   ├── api/                 # FastAPI control plane + worker (python -m specloom.worker); graph compiler, runner, gates
+│   ├── sandbox/             # task sandbox image: coding agents, OpenTofu, k6, Checkov, Schemathesis, cloud CLIs
+│   └── web/                 # Next.js portal: overview, learn, wizard, live board, reviews, settings, audit
 ├── packs/
 │   ├── stacks/              # company standard stacks (web, mobile, backend presets)
 │   ├── guardrails/          # infra + security rule packs (default-secure, enterprise-azure)
-│   └── org-profiles/        # per-company profile: approvals, standards, budgets
+│   ├── org-profiles/        # per-company profile: approvals, roles, environments, standards, budgets
+│   └── clouds/              # deployment targets: local, Railway, Azure, AWS, GCP
+├── benchmarks/              # 20 reference ideas + runner + report
 ├── docs/specs/              # NLSpecs — the source of truth for SpecLoom itself
 ├── docker-compose.yml
 └── .github/workflows/ci.yml
@@ -122,13 +144,14 @@ spec-loom/
 | M3 | Gates, guardrail packs, Org Profile | ✅ v0.1 (policy gates basic) |
 | M4 | Multi-harness conformance suite, mobile lane hardening | 🔜 |
 | M5 | Cloud packs (local, Railway, Azure, AWS, GCP), deploy + live verification | ✅ v0.2 (untested against real clouds) |
-| M6 | Per-task Docker sandboxes, worker split, cloud runner | 🔜 |
-| M7 | SSO, RBAC, Jira/ServiceNow intake, multi-tenant | 🔜 |
+| M6 | Per-task sandboxes, worker split, worktrees, durable resume | ✅ v0.3 |
+| M7 | SSO/roles, audit chain, reviews with request-changes, environments, rollback/destroy, metrics, benchmark | ✅ v0.3 |
+| M8 | Real-cloud benchmark results, hosted control plane + customer-side workers, Jira/ServiceNow, multi-tenant | 🔜 |
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). API keys live only in `.env` on your machine; they are never stored in the database
-or written into generated products.
+See [SECURITY.md](SECURITY.md): trust boundaries, sandboxing, credential scoping, identity, audit and the residual
+risks to plan for.
 
 ## Contributing
 

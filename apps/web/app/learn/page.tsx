@@ -7,6 +7,8 @@ const SECTIONS = [
   ["e2e", "From idea to live product"],
   ["first-run", "Your first run (5 minutes)"],
   ["tasks", "The 19 tasks and their loops"],
+  ["reviews", "Reviews over time"],
+  ["security", "How your code and keys are protected"],
   ["doors", "Choosing a door"],
   ["board", "Reading the live board"],
   ["approvals", "Approvals and autonomy"],
@@ -198,6 +200,40 @@ export default function Learn() {
                 </div>
               </div>
             </div>
+          </section>
+
+          <section id="reviews" className="card">
+            <h2>Reviews over time</h2>
+            <p>
+              Deep products are reviewed step by step. Every approval shows <b>evidence</b>: the files changed since the
+              last approval, the spec documents to read, the checks so far and the spend. You then choose:
+            </p>
+            <table className="tbl">
+              <tbody>
+                <tr><td><b>✓ Approve</b></td><td>The run continues.</td></tr>
+                <tr><td><b>↩ Request changes</b></td><td>Your comment goes word for word to the tasks before this point. They redo the work and you are asked again (round 2, 3 …, up to 5).</td></tr>
+                <tr><td><b>Reject</b></td><td>The run stops. Resume later asks you again in a new round.</td></tr>
+              </tbody>
+            </table>
+            <p style={{ marginTop: "0.75rem" }}>
+              Who may decide is set per approval in the Org Profile (architect, release manager, infra team …). With a
+              webhook configured, Teams or Slack is notified when a review is waiting, when a run fails and when it is
+              delivered. Products are deployed to <b>staging</b> first; <b>production</b> needs a promotion approval.
+              Every delivered environment can be <b>rolled back</b> to an earlier release or <b>destroyed</b>.
+            </p>
+          </section>
+
+          <section id="security" className="card">
+            <h2>How your code and keys are protected</h2>
+            <ul>
+              <li><b>Separate planes.</b> The portal and API never hold AI or cloud keys and never run generated code. A separate worker does.</li>
+              <li><b>One sandbox per task.</b> Every agent task and every check runs in a throw-away, locked-down container (no root, no extra privileges, read-only system, CPU/memory limits).</li>
+              <li><b>Only the keys a task needs.</b> Builders get the AI model key only. Only deploy tasks get the cloud deploy identity. Tests get nothing secret.</li>
+              <li><b>Your own model endpoint.</b> Claude can run through Amazon Bedrock or Google Vertex AI, and any OpenAI-compatible endpoint (e.g. Azure OpenAI) through the Generic harness.</li>
+              <li><b>Sign-in and roles.</b> Company SSO or access tokens; every approval checks the approver&apos;s role.</li>
+              <li><b>Tamper-evident audit log.</b> Every action is recorded and hash-chained; admins can verify it.</li>
+              <li><b>No secrets in Git.</b> Infrastructure state and variable files are ignored, and the security gate fails if one is ever committed.</li>
+            </ul>
           </section>
 
           <section id="doors" className="card">

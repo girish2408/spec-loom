@@ -9,3 +9,4 @@ deploy: |
   guidelines require a VPC), RDS PostgreSQL in private subnets, Secrets Manager for credentials, CloudWatch logs.
   Tag every resource with app={slug} plus required tags. Write deploy/outputs.json with web_url, api_url and ARNs.
 verify: "aws resourcegroupstaggingapi get-resources --tag-filters Key=app,Values={slug} --query 'length(ResourceTagMappingList)'"
+state_backend: Keep OpenTofu state in an S3 backend with a DynamoDB lock table; never locally.

@@ -11,3 +11,4 @@ deploy: |
   app={slug} plus the tags your guidelines require. Build images with `az acr build` into a project ACR.
   Write deploy/outputs.json with web_url, api_url and the resource IDs.
 verify: "az resource list --tag app={slug} --query 'length(@)' -o tsv"
+state_backend: Keep OpenTofu state in an Azure Storage account backend (azurerm) with state locking; never locally.

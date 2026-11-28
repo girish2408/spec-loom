@@ -45,3 +45,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q
+      - run: docker build -t specloom-sandbox:ci apps/sandbox

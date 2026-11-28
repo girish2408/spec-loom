@@ -117,9 +117,10 @@ def cloud_readiness(cloud: dict[str, Any]) -> dict[str, Any]:
     import os
     import shutil
 
-    missing_env = [v for v in cloud.get("credentials", []) if not os.environ.get(v)]
+    missing_env = [v for v in cloud.get("credentials", []) if not (os.environ.get(f"DEPLOY_{v}") or os.environ.get(v))]
     cli = cloud.get("cli")
-    missing_cli = [cli] if cli and not shutil.which(cli) else []
+    in_sandbox_image = os.environ.get("SPECLOOM_SANDBOX", "local") == "docker"  # CLIs live in the sandbox image
+    missing_cli = [cli] if cli and not in_sandbox_image and not shutil.which(cli) else []
     ready = not missing_env and not missing_cli
     if ready:
         note = "Ready"

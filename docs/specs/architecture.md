@@ -12,7 +12,7 @@
 | 7 | Workspace | Product folder + Git repo outside framework; branches for changes | `specloom/workspace.py` |
 | 8 | Governance | Guardrail packs, Org Profile, budget governor, gates | `packs/`, `specloom/packs.py` |
 
-The runner executes inside the API process in v0.1. It is written against a `RunStore` and `HarnessAdapter`
+Since v0.3 the runner executes in a separate worker process (see enterprise.md §1, §3); for development it can be embedded in the API. It is written against a `RunStore` and `HarnessAdapter`
 boundary so it can move to a separate worker (and later a cloud worker) without changing the API contract.
 
 ## 2. Data model

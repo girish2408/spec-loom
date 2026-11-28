@@ -8,6 +8,7 @@ approval_chain:
   analyze: { role: architect, required_at: [L1, L2] }
   gap_plan: { role: architect, required_at: [L1, L2] }
   release: { role: release-manager, required_at: [L1, L2] }
+  promote: { role: release-manager, required_at: [L1, L2] }
   feature_merge: { role: tech-lead, required_at: [L1, L2] }
   bug_merge: { role: none, rule: "auto-merge when the full test suite passes" }
 standards:
@@ -18,9 +19,21 @@ standards:
 delivery:
   branching: "trunk-based; change/<id>-<slug> branches"
   commit_style: conventional-commits
+  environments: [staging, production]   # each later environment needs a promotion approval
 models:
   allowed_harnesses: [simulated, claude_code, codex, generic]
+  review_harness: codex                 # code review by a different model family than the builders (falls back if not ready)
   tiers: { frontier: architecture and threat model, standard: build, cheap: docs and summaries }
 budgets:
   per_project_usd: 300
   per_change_usd: 50
+access:                                 # used when SPECLOOM_AUTH=proxy (SSO); group ids or emails per role
+  default_roles: [viewer]
+  roles:
+    requester: []
+    architect: []
+    release-manager: []
+    infra-team: []
+    tech-lead: []
+    product-owner: []
+    admin: []

@@ -24,7 +24,7 @@ def test_new_door_has_waves_lanes_and_parallel_build():
     nodes = _compile(_intake())
     keys = {n.key for n in nodes}
     assert {"t01.clarify", "t03.stories", "g.analyze", "a.analyze", "g.freeze", "t15.review", "g.review",
-            "g.tests", "a.release", "t17.deploy", "t18.perf", "g.done"} <= keys
+            "g.trace", "g.tests", "a.release", "t17.deploy.local", "t18.perf", "g.done"} <= keys
     builds = [n for n in nodes if n.key.startswith(("t12", "t13", "t14"))]
     # 4 features -> 2 chunks of <=3, across backend, web, mobile lanes
     assert {n.lane for n in builds} == {"backend", "web", "mobile"}

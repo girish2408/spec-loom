@@ -10,3 +10,4 @@ deploy: |
   generate public domains, and set environment variables (never print secret values). Write deploy/outputs.json
   with the public web_url and api_url and the list of services as resources.
 verify: "railway status"
+state_backend: Railway keeps service state; no infrastructure state file is needed.

@@ -1,0 +1,34 @@
+# SpecLoom task sandbox: every agent task and every gate command runs in a throw-away container of this image.
+# It holds tools only — never credentials. The worker passes each task only the env vars its role needs.
+FROM node:22-bookworm-slim
+
+ARG INSTALL_AZURE_CLI=false
+ARG INSTALL_AWS_CLI=false
+ARG INSTALL_GCLOUD=false
+ARG K6_VERSION=0.54.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git gnupg unzip python3 python3-pip python3-venv make g++ \
+ && rm -rf /var/lib/apt/lists/*
+
+# Coding agents + deploy/verify tools
+RUN npm install -g @anthropic-ai/claude-code @openai/codex @railway/cli eas-cli && npm cache clean --force
+RUN pip3 install --no-cache-dir --break-system-packages checkov schemathesis pytest ruff
+RUN ARCH="$(dpkg --print-architecture)" \
+ && curl -fsSL "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-${ARCH}.tar.gz" \
+    | tar -xz --strip-components=1 -C /usr/local/bin "k6-v${K6_VERSION}-linux-${ARCH}/k6" \
+ && curl -fsSL https://get.opentofu.org/install-opentofu.sh -o /tmp/tofu.sh \
+ && sh /tmp/tofu.sh --install-method standalone --skip-verify && rm /tmp/tofu.sh
+RUN if [ "$INSTALL_AZURE_CLI" = "true" ]; then curl -fsSL https://aka.ms/InstallAzureCLIDeb | bash; fi \
+ && if [ "$INSTALL_AWS_CLI" = "true" ]; then \
+      curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/aws.zip \
+      && unzip -q /tmp/aws.zip -d /tmp && /tmp/aws/install && rm -rf /tmp/aws /tmp/aws.zip; fi \
+ && if [ "$INSTALL_GCLOUD" = "true" ]; then \
+      curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/gcloud.gpg \
+      && echo "deb [signed-by=/usr/share/keyrings/gcloud.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+         > /etc/apt/sources.list.d/gcloud.list \
+      && apt-get update && apt-get install -y --no-install-recommends google-cloud-cli && rm -rf /var/lib/apt/lists/*; fi
+
+RUN useradd --create-home --home-dir /home/sandbox --uid 10001 sandbox
+USER 10001
+WORKDIR /work
