@@ -1,0 +1,28 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+*.db
+
+# node
+node_modules/
+.next/
+apps/web/next-env.d.ts
+*.tsbuildinfo
+
+# generated products must never live inside the framework
+workspace/
+SpecLoomProjects/
+
+# os / editors
+.DS_Store
+.idea/
+.vscode/
