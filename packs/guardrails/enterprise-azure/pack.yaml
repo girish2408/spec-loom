@@ -1,0 +1,26 @@
+id: enterprise-azure
+name: Enterprise Azure (example)
+version: 1.0.0
+description: Example of a company pack — Azure only, UAE data residency, Entra ID, infra team provisions.
+extends: default-secure
+cloud:
+  provider: azure
+  allowed_regions: [uaenorth, uaecentral]
+  allowed_services: [container-apps, app-service, postgres-flexible, key-vault, storage, front-door, monitor]
+  forbidden_services: [public-ip-on-vm]
+  naming: "{org}-{app}-{env}-{svc}"
+  tags_required: [owner, cost-center, env, data-classification]
+security:
+  standard: OWASP ASVS L2 + ISO 27001 Annex A
+  secrets: key-vault-only
+  data_residency: UAE
+  auth: entra-id
+  deps_max_severity: medium
+cost:
+  project_budget_usd: 400
+  per_task_token_cap: 400000
+provisioning:
+  mode: request-file
+  approver: infra-team
+steering:
+  - steering/azure.md

@@ -1,0 +1,27 @@
+id: default-secure
+name: Default Secure Pack
+version: 1.0.0
+description: Safe defaults for teams without their own rules. Based on OWASP ASVS Level 1.
+cloud:
+  provider: any
+  allowed_regions: []
+  naming: "{app}-{env}-{svc}"
+  tags_required: [owner, env]
+security:
+  standard: OWASP ASVS L1
+  secrets: environment-or-vault-only
+  tls_min: "1.2"
+  auth: oidc
+  sast: semgrep:p/owasp-top-ten
+  secret_scan: gitleaks
+  deps_max_severity: high
+  pii_logging: forbidden
+  public_database: forbidden
+cost:
+  project_budget_usd: 200
+  per_task_token_cap: 400000
+provisioning:
+  mode: direct-apply
+steering:
+  - steering/security.md
+  - steering/coding.md

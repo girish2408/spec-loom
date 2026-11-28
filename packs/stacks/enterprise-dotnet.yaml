@@ -1,0 +1,16 @@
+id: enterprise-dotnet
+name: Enterprise .NET + Angular
+description: Common corporate standard — .NET 8 Web API, Angular, SQL Server, native mobile.
+layers:
+  web: { framework: "Angular 18 + TypeScript", ui: "Angular Material", tests: "Jest + Playwright" }
+  mobile: { framework: "Swift/SwiftUI (iOS) + Kotlin/Compose (Android)", tests: "XCTest + Espresso" }
+  backend: { framework: ".NET 8 Web API (C#)", tests: "xUnit", orm: "EF Core" }
+  data: { primary: "SQL Server 2022", cache: "Redis 7" }
+  infra: { iac: "OpenTofu", local: "Docker Compose", ci: "GitHub Actions" }
+lanes:
+  backend: { owns: ["services/api/**"], test: "dotnet test services/api" }
+  web: { owns: ["apps/web/**"], test: "npm --prefix apps/web test" }
+  ios: { owns: ["apps/ios/**"], test: "xcodebuild test" }
+  android: { owns: ["apps/android/**"], test: "./apps/android/gradlew -p apps/android test" }
+  infra: { owns: ["infra/**", "docker-compose.yml", ".github/**"], test: "docker compose config -q" }
+  docs: { owns: ["docs/**", "README.md"] }

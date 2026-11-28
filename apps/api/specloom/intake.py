@@ -1,0 +1,165 @@
+"""Intake models for the three doors, plus the clarify review ("ask, don't guess")."""
+
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+Door = Literal["new", "change", "adopt"]
+Platform = Literal["web", "ios", "android", "api", "desktop"]
+Autonomy = Literal["L1", "L2", "L3"]
+
+_GIT_URL = re.compile(r"^(https://|git@)[\w.@:/\-~]+(\.git)?/?$")
+
+
+class Intake(BaseModel):
+    door: Door
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=8000)
+    platforms: list[Platform] = Field(default_factory=lambda: ["web", "api"])
+    features: list[str] = Field(default_factory=list)
+    stack: str = "standard"
+    guardrails: str = "default-secure"
+    org_profile: str = "default"
+    autonomy: Autonomy = "L2"
+    harness: str = "simulated"
+    budget_usd: float = Field(default=300.0, gt=0, le=100000)
+    max_parallel: int | None = Field(default=None, ge=1, le=32)
+
+    # Door B — change request
+    target_product: str | None = None  # product folder name inside the workspace, or a Git URL
+    change_type: Literal["bug", "feature"] | None = None
+    affected_lanes: list[str] = Field(default_factory=list)
+
+    # Door C — adopt existing app
+    source_path: str | None = None  # folder name under the sources root
+    source_git_url: str | None = None
+
+    @field_validator("features")
+    @classmethod
+    def _clean_features(cls, value: list[str]) -> list[str]:
+        cleaned = [f.strip(" -•\t") for f in value if f and f.strip(" -•\t")]
+        if len(cleaned) > 60:
+            raise ValueError("At most 60 features per run; split the product into releases")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _door_rules(self) -> Intake:
+        if self.door == "new":
+            if len(self.description.strip()) < 20:
+                raise ValueError("Describe the idea in at least 20 characters")
+            if not self.platforms:
+                raise ValueError("Pick at least one platform")
+        elif self.door == "change":
+            if not self.target_product:
+                raise ValueError("Choose the product to change")
+            if not self.change_type:
+                raise ValueError("Say whether this is a bug or a feature")
+            if len(self.description.strip()) < 10:
+                raise ValueError("Describe the change in at least 10 characters")
+        elif self.door == "adopt":
+            if not (self.source_path or self.source_git_url):
+                raise ValueError("Give the existing app as a folder or a Git URL")
+            if self.source_git_url and not _GIT_URL.match(self.source_git_url):
+                raise ValueError("Git URL must start with https:// or git@")
+        if self.target_product and self.target_product.startswith(("https://", "git@")):
+            if not _GIT_URL.match(self.target_product):
+                raise ValueError("Target Git URL is not valid")
+        elif self.target_product and not re.fullmatch(r"[\w.\-]+", self.target_product):
+            raise ValueError("Target product must be a folder name in the workspace or a Git URL")
+        if self.source_path and not re.fullmatch(r"[\w.\- /]+", self.source_path):
+            raise ValueError("Source folder contains unsupported characters")
+        return self
+
+
+def slugify(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return slug[:60] or "product"
+
+
+_TOPICS: list[tuple[str, list[str], str, str]] = [
+    (
+        "auth",
+        ["login", "sign in", "signin", "account", "auth", "user", "password", "sso"],
+        "How do users sign in (email + password, phone OTP, company SSO)?",
+        "Email + password with optional OIDC SSO",
+    ),
+    (
+        "payments",
+        ["pay", "payment", "checkout", "subscription", "invoice", "billing"],
+        "Which payment provider should be used?",
+        "Stripe, test mode only until approved",
+    ),
+    (
+        "data",
+        ["patient", "health", "bank", "salary", "personal", "pii", "medical", "customer data"],
+        "Where must personal data be stored (data residency)?",
+        "Region set by the guardrail pack; PII encrypted at rest",
+    ),
+    (
+        "notifications",
+        ["whatsapp", "sms", "email", "notify", "notification", "reminder", "push"],
+        "Which channels send notifications, and through which provider?",
+        "Email via SMTP adapter; other channels behind an interface with a fake provider",
+    ),
+    (
+        "languages",
+        ["arabic", "rtl", "multilingual", "language", "translation"],
+        "Which languages and text directions must the UI support?",
+        "English + Arabic (RTL)",
+    ),
+]
+
+
+def review(intake: Intake) -> dict[str, list[dict[str, str]]]:
+    """Return clarify questions with the default that will be assumed if left unanswered."""
+    questions: list[dict[str, str]] = []
+    text = f"{intake.name} {intake.description} {' '.join(intake.features)}".lower()
+    if intake.door == "new":
+        if not intake.features:
+            questions.append(
+                {
+                    "topic": "features",
+                    "question": "List the main features (one per line) so the build can run in parallel per feature.",
+                    "assumption": "The PRD step derives 5–8 features from the description",
+                }
+            )
+        for topic, keywords, question, assumption in _TOPICS:
+            if any(k in text for k in keywords):
+                questions.append({"topic": topic, "question": question, "assumption": assumption})
+        if {"ios", "android"} & set(intake.platforms) and "api" not in intake.platforms:
+            questions.append(
+                {
+                    "topic": "backend",
+                    "question": "Mobile apps need a backend. Should SpecLoom build one?",
+                    "assumption": "Yes — a backend API lane is added automatically",
+                }
+            )
+    elif intake.door == "change":
+        if not intake.affected_lanes:
+            questions.append(
+                {
+                    "topic": "impact",
+                    "question": "Which parts are affected (backend, web, mobile)?",
+                    "assumption": "Impact analysis decides; all lanes are re-tested",
+                }
+            )
+        if intake.change_type == "bug":
+            questions.append(
+                {
+                    "topic": "merge",
+                    "question": "Small bugs merge automatically when the full test suite passes. OK?",
+                    "assumption": "Yes — auto-merge on green",
+                }
+            )
+    else:
+        questions.append(
+            {
+                "topic": "behaviour",
+                "question": "Are there behaviours of the current app that must NOT be kept?",
+                "assumption": "All current behaviour is kept and locked by characterization tests",
+            }
+        )
+    return {"questions": questions}

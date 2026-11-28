@@ -1,0 +1,17 @@
+id: standard
+name: Standard (recommended)
+description: TypeScript web, Expo mobile, FastAPI backend, PostgreSQL. One language per layer, widely hireable.
+layers:
+  web: { framework: "Next.js 15 + TypeScript", ui: "Tailwind CSS + shadcn/ui", tests: "Vitest + Playwright" }
+  mobile: { framework: "React Native + Expo (iOS + Android)", tests: "Jest + Maestro" }
+  backend: { framework: "FastAPI (Python 3.12)", tests: "pytest", orm: "SQLAlchemy 2 + Alembic" }
+  data: { primary: "PostgreSQL 16", cache: "Redis 7" }
+  infra: { iac: "OpenTofu", local: "Docker Compose", ci: "GitHub Actions" }
+lanes:
+  backend: { owns: ["services/api/**"], lint: "ruff check services/api", test: "pytest services/api" }
+  web: { owns: ["apps/web/**"], lint: "npm --prefix apps/web run lint", test: "npm --prefix apps/web test" }
+  ios: { owns: ["apps/mobile/ios/**", "apps/mobile/src/ios/**"], test: "npm --prefix apps/mobile test" }
+  android: { owns: ["apps/mobile/android/**", "apps/mobile/src/android/**"], test: "npm --prefix apps/mobile test" }
+  mobile: { owns: ["apps/mobile/**"], test: "npm --prefix apps/mobile test" }
+  infra: { owns: ["infra/**", "docker-compose.yml", ".github/**"], test: "docker compose config -q" }
+  docs: { owns: ["docs/**", "README.md"] }

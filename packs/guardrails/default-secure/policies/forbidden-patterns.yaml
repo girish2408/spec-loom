@@ -1,0 +1,13 @@
+# Simple policy gate rules evaluated by SpecLoom's built-in policy checker.
+# Each rule fails the gate when its regex matches any file under the product repo (excluding paths in `exclude`).
+exclude: ["node_modules/**", ".git/**", "**/*.lock", "docs/**"]
+rules:
+  - id: no-private-keys
+    description: Private keys must never be committed
+    pattern: "-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"
+  - id: no-aws-keys
+    description: AWS access keys must never be committed
+    pattern: "AKIA[0-9A-Z]{16}"
+  - id: no-hardcoded-password
+    description: Hard-coded password assignments
+    pattern: "(?i)password\\s*=\\s*['\"][^'\"]{6,}['\"]"

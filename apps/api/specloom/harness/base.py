@@ -1,0 +1,102 @@
+"""Harness Adapter interface. The runner only ever talks to this (Article VII)."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+Emit = Callable[[str, str], Awaitable[None]]  # (level, message)
+
+
+@dataclass
+class TaskEnvelope:
+    node_key: str
+    title: str
+    role: str
+    lane: str
+    tier: str
+    instructions: str
+    owns: list[str]
+    product: dict[str, Any]
+    stack: dict[str, Any]
+    guardrails: dict[str, Any]
+    org: dict[str, Any]
+    params: dict[str, Any] = field(default_factory=dict)
+    extra_dirs: list[Path] = field(default_factory=list)
+
+
+@dataclass
+class TaskResult:
+    ok: bool
+    summary: str
+    cost_usd: float = 0.0
+    files_changed: list[str] = field(default_factory=list)
+
+
+class HarnessAdapter(Protocol):
+    id: str
+    label: str
+
+    def available(self) -> tuple[bool, str]: ...
+
+    async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult: ...
+
+
+CONSTITUTION_BRIEF = """\
+- The spec in docs/spec/ is the source of truth. Read it before you change code.
+- Ask, don't guess: if something is unclear, record an assumption in docs/spec/assumptions.md and continue.
+- Code only against the frozen contracts in docs/spec/contracts/.
+- Write ONLY inside the paths you own (listed below). Never touch other files.
+- Every behaviour you add has tests. Never weaken or delete existing tests.
+- Never write secrets. Use environment variables and update .env.example with placeholders.
+- The product must never import, reference or depend on SpecLoom.
+"""
+
+
+def render_prompt(task: TaskEnvelope) -> str:
+    """One instruction block shared by every harness, so behaviour is consistent across vendors."""
+    product = task.product
+    layers = task.stack.get("layers", {})
+    layer_lines = "\n".join(f"  - {k}: " + ", ".join(f"{a}={b}" for a, b in v.items()) for k, v in layers.items())
+    steering = "\n\n".join(doc["text"].strip() for doc in task.guardrails.get("steering_docs", []))
+    security = task.guardrails.get("security", {})
+    cloud = task.guardrails.get("cloud", {})
+    standards = task.org.get("standards", {})
+    features = task.params.get("features") or product.get("features") or []
+    feature_text = "\n".join(f"  - {f}" for f in features) or "  - (see docs/spec/prd.md)"
+    extra = "\n".join(f"  - {p}" for p in task.extra_dirs)
+    return f"""You are the {task.role} on a SpecLoom delivery team. Work autonomously and do not ask questions.
+
+# Task {task.node_key}: {task.title}
+{task.instructions}
+
+# Product
+Name: {product.get('name')}
+Door: {product.get('door')}
+Description: {product.get('description') or '(see docs/spec/)'}
+Platforms: {', '.join(product.get('platforms', []))}
+Features in scope for this task:
+{feature_text}
+
+# Company standard stack ({task.stack.get('name', task.stack.get('id'))})
+{layer_lines}
+
+# Paths you own (write nowhere else)
+{chr(10).join('  - ' + o for o in task.owns) or '  - (read-only task)'}
+{('# Read-only reference folders' + chr(10) + extra) if extra else ''}
+
+# Non-negotiable rules
+{CONSTITUTION_BRIEF}
+# Company guardrails ({task.guardrails.get('name', task.guardrails.get('id'))})
+Security standard: {security.get('standard', 'n/a')}; secrets: {security.get('secrets', 'env')};
+auth: {security.get('auth', 'n/a')}; data residency: {security.get('data_residency', 'n/a')};
+cloud: {cloud.get('provider', 'any')} regions={cloud.get('allowed_regions', [])}.
+Org standards: test coverage >= {standards.get('test_coverage_min', 80)}%, accessibility {standards.get('accessibility', 'WCAG 2.1 AA')}.
+
+{steering}
+
+# Finish
+When done, reply with a short summary (3-6 lines): what you created, which tests you added, any assumptions.
+"""
