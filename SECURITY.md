@@ -14,6 +14,12 @@ repository. You will get an acknowledgement within 3 business days.
 | Gates | Built-in policy rules (private keys, cloud keys, hard-coded passwords) plus gitleaks when installed. Gates fail closed. |
 | Containers | API and portal run as non-root users. |
 
+## Deployment credentials
+Cloud credentials (Azure service principal, AWS keys, GCP service account, Railway token, Expo token) come only from
+`.env`. Use least-privilege identities scoped to one resource group / project. Agents receive them as environment
+variables inside the API container and are instructed never to print them. The local target mounts the Docker
+socket, which gives the API control of your Docker engine; remove that mount if you only deploy to clouds.
+
 ## Known limitations
 - v0.1 is single-user and has no authentication. Run it only on a trusted machine; do not expose ports publicly.
 - CLI harnesses can run shell commands inside the product folder. Review generated code before deploying it.

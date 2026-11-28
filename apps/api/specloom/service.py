@@ -27,8 +27,14 @@ def create_project(intake: Intake) -> dict[str, Any]:
         guardrails = packs.get_guardrails(intake.guardrails)
         org = packs.get_org_profile(intake.org_profile)
         harness = get_harness(intake.harness)
+        cloud = packs.get_cloud(intake.deploy_target)
     except (packs.PackError, KeyError) as exc:
         raise ServiceError(str(exc)) from exc
+    if intake.harness != "simulated":
+        readiness = packs.cloud_readiness(cloud)
+        if not readiness["ready"]:
+            raise ServiceError(f"{cloud['name']} is not ready for deployment. {readiness['note']}. "
+                               "Fix this first, or deploy to 'This computer' to try the product locally.")
     allowed = org.get("models", {}).get("allowed_harnesses")
     if allowed and intake.harness not in allowed:
         raise ServiceError(f"Harness '{intake.harness}' is not allowed by Org Profile '{org['id']}'")
@@ -64,7 +70,7 @@ def create_project(intake: Intake) -> dict[str, Any]:
         raise ServiceError(str(exc)) from exc
 
     change_id = branch.split("/")[-1][:14] if branch else "c1"
-    nodes = compile_graph(intake, stack, org, change_id=change_id)
+    nodes = compile_graph(intake, stack, org, change_id=change_id, guardrails=guardrails, cloud=cloud)
     dot = to_dot(nodes, intake.name, budget)
     intake_data = {**intake.model_dump(), **extra}
 

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, API_URL, ApiError, DOOR_LABEL, LogEvent, money, RunDetail, RunNode, when } from "@/lib/api";
+import { api, API_URL, ApiError, Deployment, DOOR_LABEL, LogEvent, money, RunDetail, RunNode, when } from "@/lib/api";
 
 const WAVE_NAMES: Record<number, string> = {
   0: "W0 · Intake",
@@ -52,6 +52,7 @@ export default function RunBoard() {
   const [files, setFiles] = useState<string[] | null>(null);
   const [fileView, setFileView] = useState<{ path: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deployment, setDeployment] = useState<Deployment | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -66,6 +67,11 @@ export default function RunBoard() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const deployed = detail?.nodes.some((n) => n.key.endsWith(".deploy") && n.status === "passed");
+  useEffect(() => {
+    if (deployed) api<Deployment>(`/runs/${id}/deployment`).then(setDeployment).catch(() => undefined);
+  }, [deployed, id, detail?.run.status]);
 
   const status = detail?.run.status;
   useEffect(() => {
@@ -197,6 +203,31 @@ export default function RunBoard() {
 
       {error && <div className="alert alert-err">{error}</div>}
       <Guidance detail={detail} />
+
+      {deployment?.deployed && (
+        <div className="card" style={{ borderColor: "#b7dfc3" }}>
+          <div className="row">
+            <h2 style={{ margin: 0 }}>🚀 Live product</h2>
+            {deployment.simulated && <span className="badge waiting">simulated — placeholder URLs</span>}
+          </div>
+          <table className="tbl" style={{ marginTop: "0.5rem" }}>
+            <tbody>
+              {Object.entries(deployment.urls || {}).map(([k, url]) => (
+                <tr key={k}>
+                  <th style={{ width: 160 }}>{k.replace("_url", "").toUpperCase()}</th>
+                  <td>{deployment.simulated ? <code>{url}</code> : <a href={url} target="_blank" rel="noreferrer">{url}</a>}</td>
+                </tr>
+              ))}
+              {(deployment.mobile_builds || []).map((url) => (
+                <tr key={url}><th>MOBILE BUILD</th><td><a href={url} target="_blank" rel="noreferrer">{url}</a></td></tr>
+              ))}
+              {(deployment.resources || []).length > 0 && (
+                <tr><th>RESOURCES</th><td className="small">{(deployment.resources || []).join(" · ")}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="kpis">
         <div className="kpi">

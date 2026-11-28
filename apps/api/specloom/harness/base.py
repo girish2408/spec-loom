@@ -67,6 +67,13 @@ def render_prompt(task: TaskEnvelope) -> str:
     features = task.params.get("features") or product.get("features") or []
     feature_text = "\n".join(f"  - {f}" for f in features) or "  - (see docs/spec/prd.md)"
     extra = "\n".join(f"  - {p}" for p in task.extra_dirs)
+    raw_guidelines = (product.get("guidelines_text") or "").strip()
+    guidelines_block = (
+        f"# The company's own infra & security guidelines (override the defaults above)\n"
+        f"Source: {product.get('guidelines_name') or 'provided by the requester'}. The normalized checklist is "
+        f"docs/spec/guardrails.yaml (when present). Never contradict these.\n\n{raw_guidelines[:12000]}\n\n"
+        if raw_guidelines else ""
+    )
     feedback = task.params.get("feedback")
     fix_block = (
         "# FIX REQUIRED (converge loop)\nA quality gate rejected the previous output of this task. Fix every issue below "
@@ -104,6 +111,10 @@ Org standards: test coverage >= {standards.get('test_coverage_min', 80)}%, acces
 
 {steering}
 
-# Finish
+# Deployment target
+{product.get('deploy_target', 'local')} (region: {product.get('region') or 'per guidelines / cloud default'}).
+Deployment results go to deploy/outputs.json (web_url, api_url, resources).
+
+{guidelines_block}# Finish
 When done, reply with a short summary (3-6 lines): what you created, which tests you added, any assumptions.
 """

@@ -24,6 +24,8 @@ def _concrete_path(glob: str, task: TaskEnvelope) -> str | None:
         return None
     if base.startswith("docs/spec/adr"):
         return f"{base}/0001-architecture-style.md"
+    if base == "deploy":
+        return "deploy/outputs.json"
     if base.endswith("reviews"):
         return f"{base}/review.md"
     if base.startswith("tests/perf"):
@@ -37,6 +39,16 @@ def _concrete_path(glob: str, task: TaskEnvelope) -> str | None:
 
 def _content(path: str, task: TaskEnvelope) -> str:
     product = task.product
+    if path.endswith("guardrails.yaml"):
+        return ("# simulated: normalized from your guidelines\nallowed_regions: [" + (product.get("region") or "uaenorth")
+                + "]\nallowed_services: [container-apps, postgres-flexible, key-vault]\nforbidden_services: "
+                "[public-ip-on-vm]\nrequired_tags: [owner, env]\nsecurity_controls: [secrets-in-vault, tls-1.2]\n")
+    if path.endswith("deploy/outputs.json"):
+        slug = str(product.get("name", "app")).lower().replace(" ", "-")
+        target = product.get("deploy_target", "local")
+        base = "http://localhost:8080" if target == "local" else f"https://{slug}.{target}.example.invalid"
+        return json.dumps({"simulated": True, "web_url": base, "api_url": base + "/api/health",
+                           "resources": [f"{slug}-web", f"{slug}-api", f"{slug}-db"]}, indent=2) + "\n"
     features = task.params.get("features") or product.get("features") or ["Core flow"]
     if path.endswith(".json"):
         return json.dumps(

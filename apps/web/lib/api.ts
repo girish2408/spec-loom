@@ -7,6 +7,23 @@ export type Meta = {
   sources_root: string | null;
   max_parallel: number;
   harnesses: Harness[];
+  clouds: CloudReady[];
+};
+export type CloudReady = {
+  id: string;
+  name: string;
+  ready: boolean;
+  missing_env: string[];
+  missing_cli: string[];
+  note: string;
+  default_region: string;
+};
+export type Deployment = {
+  deployed: boolean;
+  urls?: Record<string, string>;
+  resources?: string[];
+  mobile_builds?: string[];
+  simulated?: boolean;
 };
 export type Stack = { id: string; name: string; description: string; layers: Record<string, Record<string, string>> };
 export type Guardrail = {

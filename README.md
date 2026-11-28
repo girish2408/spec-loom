@@ -30,6 +30,20 @@ Everything is driven from a web portal. Users never need a terminal.
 | Vibe-coded MVPs are not enterprise-ready | **Adopt mode** — reverse-spec the app, lock behaviour with tests, migrate it to the company standard stack |
 | Generated code is tangled with the tool | **Output isolation** — every product is its own Git repo with zero SpecLoom code in it |
 
+## Idea in → live product out
+
+Give SpecLoom **an idea and a deployment target** (This computer, Railway, Azure, AWS, Google Cloud). Optionally paste
+or upload your **infra & security guidelines**; otherwise your Org Profile's default guardrail pack applies.
+
+1. **T00** turns your guidelines into an enforceable checklist (`docs/spec/guardrails.yaml`).
+2. **T01–T16** specify, contract, build (in parallel), review and test the product. Every task loops do → check → fix.
+3. **T11** writes infrastructure code for your cloud; a gate checks regions, forbidden services and required tags.
+4. **T17** deploys (after the infra team's approval if your rules require it). Gates confirm the cloud resources exist
+   and every URL answers.
+5. **T18** runs smoke, scalability and latency tests against the live URL. **T19** writes traceability and release notes.
+
+A real run is refused up front if the chosen cloud's credentials or CLI are missing; **Settings** shows what to add.
+
 ## Three ways in
 
 | Door | You give | You get |
@@ -107,7 +121,7 @@ spec-loom/
 | M2 | Graph compiler + parallel runner + resume | ✅ v0.1 |
 | M3 | Gates, guardrail packs, Org Profile | ✅ v0.1 (policy gates basic) |
 | M4 | Multi-harness conformance suite, mobile lane hardening | 🔜 |
-| M5 | Cloud packs (Azure, AWS, Railway) + remote deploy | 🔜 |
+| M5 | Cloud packs (local, Railway, Azure, AWS, GCP), deploy + live verification | ✅ v0.2 (untested against real clouds) |
 | M6 | Per-task Docker sandboxes, worker split, cloud runner | 🔜 |
 | M7 | SSO, RBAC, Jira/ServiceNow intake, multi-tenant | 🔜 |
 

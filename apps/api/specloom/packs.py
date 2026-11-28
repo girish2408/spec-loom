@@ -95,3 +95,40 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
         else:
             out[key] = value
     return out
+
+
+# ---------------------------------------------------------------- cloud packs (deployment targets)
+
+
+def list_clouds() -> list[dict[str, Any]]:
+    folder = _packs_dir() / "clouds"
+    return [_load_yaml(p) for p in sorted(folder.glob("*.yaml"))] if folder.exists() else []
+
+
+def get_cloud(cloud_id: str) -> dict[str, Any]:
+    for cloud in list_clouds():
+        if cloud.get("id") == cloud_id:
+            return cloud
+    raise PackError(f"Unknown deployment target: {cloud_id}")
+
+
+def cloud_readiness(cloud: dict[str, Any]) -> dict[str, Any]:
+    """Can SpecLoom deploy to this target right now? Lists exactly what is missing."""
+    import os
+    import shutil
+
+    missing_env = [v for v in cloud.get("credentials", []) if not os.environ.get(v)]
+    cli = cloud.get("cli")
+    missing_cli = [cli] if cli and not shutil.which(cli) else []
+    ready = not missing_env and not missing_cli
+    if ready:
+        note = "Ready"
+    else:
+        parts = []
+        if missing_env:
+            parts.append("set " + ", ".join(missing_env) + " in .env")
+        if missing_cli:
+            parts.append(f"install the `{cli}` CLI in the API image (see .env.example build options)")
+        note = "Not ready: " + "; ".join(parts)
+    return {"id": cloud["id"], "name": cloud.get("name"), "ready": ready, "missing_env": missing_env,
+            "missing_cli": missing_cli, "note": note, "default_region": cloud.get("default_region")}

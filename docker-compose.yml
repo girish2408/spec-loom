@@ -16,10 +16,16 @@ services:
     # Not published to the host: only the API can reach the database.
 
   api:
+    # root inside the container only to talk to the Docker socket for the local target; drop with `user: 10001`
+    user: root
     build:
       context: ./apps/api
       args:
         INSTALL_HARNESS_CLIS: ${INSTALL_HARNESS_CLIS:-true}
+        INSTALL_DEPLOY_TOOLS: ${INSTALL_DEPLOY_TOOLS:-true}
+        INSTALL_AZURE_CLI: ${INSTALL_AZURE_CLI:-false}
+        INSTALL_AWS_CLI: ${INSTALL_AWS_CLI:-false}
+        INSTALL_GCLOUD: ${INSTALL_GCLOUD:-false}
     env_file:
       - path: .env
         required: false
@@ -30,10 +36,18 @@ services:
       SPECLOOM_WORKSPACE: /workspace
       SPECLOOM_SOURCES: /sources
       SPECLOOM_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      SPECLOOM_IN_DOCKER: "1"
     volumes:
       - ./packs:/packs:ro
       - ${SPECLOOM_WORKSPACE_HOST:-../SpecLoomProjects}:/workspace
       - ${SPECLOOM_SOURCES_HOST:-../SpecLoomSources}:/sources:ro
+      # Deploy target "This computer": lets SpecLoom start the product's containers on your Docker.
+      # This grants the API control of your Docker engine. Remove it if you only deploy to clouds.
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      # Optional: Google service-account key for the gcp target (set GOOGLE_APPLICATION_CREDENTIALS=/secrets/gcp.json)
+      # - ./secrets/gcp.json:/secrets/gcp.json:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

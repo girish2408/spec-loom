@@ -64,6 +64,7 @@ def meta() -> dict:
         "sources_root": str(settings.sources_root) if settings.sources_root else None,
         "max_parallel": settings.max_parallel,
         "harnesses": list_harnesses(),
+        "clouds": [packs.cloud_readiness(c) for c in packs.list_clouds()],
     }
 
 
@@ -73,6 +74,7 @@ def list_packs() -> dict:
         "stacks": packs.list_stacks(),
         "guardrails": packs.list_guardrails(),
         "org_profiles": packs.list_org_profiles(),
+        "clouds": packs.list_clouds(),
     }
 
 
@@ -231,6 +233,17 @@ def _json(obj: dict) -> str:
 def run_files(run_id: int) -> dict:
     path = _product_path(run_id)
     return {"workspace_path": str(path), "files": workspace.list_spec_files(path)}
+
+
+@app.get("/runs/{run_id}/deployment")
+def run_deployment(run_id: int) -> dict:
+    from .runner.gates import output_urls, read_outputs
+
+    outputs = read_outputs(_product_path(run_id))
+    if outputs is None:
+        return {"deployed": False}
+    return {"deployed": True, "urls": output_urls(outputs), "resources": outputs.get("resources", []),
+            "mobile_builds": outputs.get("mobile_builds", []), "simulated": bool(outputs.get("simulated"))}
 
 
 @app.get("/runs/{run_id}/file", response_class=PlainTextResponse)

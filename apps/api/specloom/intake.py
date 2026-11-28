@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 Door = Literal["new", "change", "adopt"]
 Platform = Literal["web", "ios", "android", "api", "desktop"]
-Autonomy = Literal["L1", "L2", "L3"]
+Autonomy = Literal["L0", "L1", "L2", "L3"]
+DeployTarget = Literal["local", "railway", "azure", "aws", "gcp"]
 
 _GIT_URL = re.compile(r"^(https://|git@)[\w.@:/\-~]+(\.git)?/?$")
 
@@ -27,6 +28,12 @@ class Intake(BaseModel):
     harness: str = "simulated"
     budget_usd: float = Field(default=300.0, gt=0, le=100000)
     max_parallel: int | None = Field(default=None, ge=1, le=32)
+
+    # Deployment + the requester's own rules (product-spec §8)
+    deploy_target: DeployTarget = "local"
+    region: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9-]+$")
+    guidelines_text: str = Field(default="", max_length=60000)
+    guidelines_name: str | None = Field(default=None, max_length=200)
 
     # Door B — change request
     target_product: str | None = None  # product folder name inside the workspace, or a Git URL
@@ -116,6 +123,22 @@ _TOPICS: list[tuple[str, list[str], str, str]] = [
 def review(intake: Intake) -> dict[str, list[dict[str, str]]]:
     """Return clarify questions with the default that will be assumed if left unanswered."""
     questions: list[dict[str, str]] = []
+    if not intake.guidelines_text.strip():
+        questions.append(
+            {
+                "topic": "guidelines",
+                "question": "No infra/security guidelines were given. Use the Org Profile's default guardrail pack?",
+                "assumption": "Yes — the default pack applies (OWASP ASVS L1, secrets in a vault, no public databases)",
+            }
+        )
+    if not intake.region and intake.deploy_target != "local":
+        questions.append(
+            {
+                "topic": "region",
+                "question": f"Which {intake.deploy_target.upper()} region should host the product?",
+                "assumption": "The first region your guidelines allow, else the cloud pack's default",
+            }
+        )
     text = f"{intake.name} {intake.description} {' '.join(intake.features)}".lower()
     if intake.door == "new":
         if not intake.features:

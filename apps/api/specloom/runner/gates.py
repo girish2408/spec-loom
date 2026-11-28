@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import json
+import os
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+import yaml
 
 from .. import workspace
 from ..harness.base import Emit
@@ -253,14 +260,177 @@ async def _perf(ctx: GateContext, emit: Emit) -> GateResult:
     if not scripts or missing:
         return GateResult(False, f"k6 scripts must define thresholds (smoke, scalability, latency). Missing in: "
                                  f"{', '.join(missing) or 'no .js scripts found'}")
-    if shutil.which("k6"):
-        for script in scripts:
-            code, out = await _sh(f"k6 inspect {script.relative_to(ctx.product_dir)}", ctx.product_dir)
-            if code != 0:
-                return GateResult(False, f"k6 cannot load {script.name}:\n{out[-1500:]}")
-    else:
-        await emit("warn", "k6 not installed: scripts validated statically, not executed")
-    return GateResult(True, f"{len(scripts)} performance script(s) with thresholds")
+    if not shutil.which("k6"):
+        return GateResult(False, "k6 is not installed in the API container (fails closed); rebuild with INSTALL_DEPLOY_TOOLS=true")
+    urls = output_urls(read_outputs(ctx.product_dir) or {})
+    base = urls.get("api_url") or urls.get("web_url")
+    if not base:
+        return GateResult(False, "No live URL in deploy/outputs.json to test against")
+    for script in scripts:
+        rel = script.relative_to(ctx.product_dir)
+        await emit("info", f"$ k6 run {rel} against {base}")
+        code, out = await _sh(f"k6 run --quiet -e BASE_URL={_reachable(base)} {rel}", ctx.product_dir, timeout=1800)
+        for line in out.splitlines()[-12:]:
+            await emit("debug", line)
+        if code != 0:
+            hint = "thresholds crossed" if code == 99 else f"exit {code}"
+            return GateResult(False, f"{rel} failed against the live URL ({hint}):\n{out[-2500:]}")
+    return GateResult(True, f"{len(scripts)} k6 script(s) passed their thresholds against {base}")
+
+
+# ---------------------------------------------------------------- guidelines, infra policy, deployment
+
+
+GUARDRAIL_KEYS = ["allowed_regions", "allowed_services", "forbidden_services", "required_tags", "security_controls"]
+
+
+def load_guardrails_yaml(product_dir: Path) -> dict[str, Any] | None:
+    path = product_dir / SPEC / "guardrails.yaml"
+    if not path.is_file():
+        return None
+    data = yaml.safe_load(path.read_text("utf-8")) or {}
+    return data if isinstance(data, dict) else None
+
+
+async def _guidelines_checklist(ctx: GateContext, emit: Emit) -> GateResult:
+    try:
+        data = load_guardrails_yaml(ctx.product_dir)
+    except yaml.YAMLError as exc:
+        return GateResult(False, f"docs/spec/guardrails.yaml is not valid YAML: {exc}")
+    if data is None:
+        return GateResult(False, "docs/spec/guardrails.yaml is missing")
+    problems = [f"`{k}` must be a list" for k in GUARDRAIL_KEYS if not isinstance(data.get(k), list)]
+    if problems:
+        return GateResult(False, "guardrails.yaml is incomplete:\n" + "\n".join(f"- {p}" for p in problems))
+    if not data.get("security_controls"):
+        return GateResult(False, "guardrails.yaml lists no security_controls; every guideline set has at least one")
+    await emit("info", f"Your guidelines: {len(data['allowed_regions'])} region(s), {len(data['allowed_services'])} "
+                       f"allowed service(s), {len(data['security_controls'])} security control(s)")
+    return GateResult(True, "Guidelines converted to an enforceable checklist")
+
+
+_REGION_RE = re.compile(r"""\b(?:location|region)\s*[:=]\s*["']([a-z0-9-]+)["']""", re.I)
+
+
+def _effective_rules(ctx: GateContext) -> dict[str, list[str]]:
+    data = load_guardrails_yaml(ctx.product_dir) or {}
+    cloud = ctx.guardrails.get("cloud", {})
+    return {
+        "allowed_regions": [r.lower() for r in (data.get("allowed_regions") or cloud.get("allowed_regions") or [])],
+        "forbidden_services": [s.lower() for s in (data.get("forbidden_services") or cloud.get("forbidden_services") or [])],
+        "required_tags": data.get("required_tags") or cloud.get("tags_required") or [],
+    }
+
+
+async def _infra_policy(ctx: GateContext, emit: Emit) -> GateResult:
+    rules = _effective_rules(ctx)
+    files = [p for p in (ctx.product_dir / "infra").rglob("*") if p.is_file()] if (ctx.product_dir / "infra").exists() else []
+    iac = [p for p in files if p.suffix in (".tf", ".tofu", ".bicep", ".json", ".yaml", ".yml", ".hcl")]
+    problems: list[str] = []
+    for path in iac:
+        rel = str(path.relative_to(ctx.product_dir))
+        text = path.read_text("utf-8", errors="ignore")
+        low = text.lower()
+        if rules["allowed_regions"]:
+            for region in _REGION_RE.findall(text):
+                if region.lower() not in rules["allowed_regions"]:
+                    problems.append(f"{rel}: region `{region}` is not allowed (allowed: {', '.join(rules['allowed_regions'])})")
+        for svc in rules["forbidden_services"]:
+            if svc and svc.replace("-", "_") in low.replace("-", "_"):
+                problems.append(f"{rel}: uses forbidden service `{svc}`")
+    if iac and rules["required_tags"]:
+        corpus = "\n".join(p.read_text("utf-8", errors="ignore") for p in iac).lower()
+        missing = [t for t in rules["required_tags"] if str(t).lower() not in corpus]
+        if missing:
+            problems.append(f"required tags never set in infra code: {', '.join(missing)}")
+    if problems:
+        return GateResult(False, "Infra code breaks your guidelines:\n" + "\n".join(f"- {p}" for p in problems[:30]))
+    await emit("info", f"{len(iac)} infra file(s) checked against regions, forbidden services and required tags")
+    return GateResult(True, f"Infra code obeys the guidelines ({len(iac)} file(s) checked)")
+
+
+def read_outputs(product_dir: Path) -> dict[str, Any] | None:
+    path = product_dir / "deploy" / "outputs.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def output_urls(outputs: dict[str, Any]) -> dict[str, str]:
+    return {k: v for k, v in outputs.items() if k.endswith("_url") and isinstance(v, str) and v.startswith("http")}
+
+
+async def _infra_verify(ctx: GateContext, emit: Emit) -> GateResult:
+    outputs = read_outputs(ctx.product_dir)
+    if outputs is None:
+        return GateResult(False, "deploy/outputs.json is missing or not valid JSON")
+    if ctx.simulated:
+        await emit("warn", "Simulated run: cloud resources not queried")
+        return GateResult(True, "Skipped (simulated run)")
+    from .. import packs
+
+    cloud = packs.get_cloud(ctx.params.get("cloud", "local"))
+    cmd = (cloud.get("verify") or "").replace("{slug}", ctx.params.get("slug") or ctx.product_dir.name)
+    if not cmd:
+        return GateResult(True, "No verification command for this target")
+    cli = cmd.split()[0]
+    if not shutil.which(cli):
+        return GateResult(False, f"`{cli}` CLI is not installed in the API container (fails closed)")
+    code, out = await _sh(cmd, ctx.product_dir, timeout=300)
+    value = out.strip()
+    if code != 0 or not value or value in ("0", "[]"):
+        return GateResult(False, f"No resources found in {cloud['name']} (`{cmd}` → exit {code}):\n{out[-1500:]}")
+    await emit("info", f"{cloud['name']} resources confirmed: {value[:200]}")
+    return GateResult(True, f"Resources exist in {cloud['name']}")
+
+
+def _reachable(url: str) -> str:
+    """Inside the API container, localhost means the container; reach the host instead."""
+    if os.environ.get("SPECLOOM_IN_DOCKER") and urlparse(url).hostname in ("localhost", "127.0.0.1"):
+        return url.replace(urlparse(url).hostname or "localhost", "host.docker.internal", 1)
+    return url
+
+
+async def check_urls(urls: dict[str, str], emit: Emit, wait_s: int) -> list[str]:
+    problems: list[str] = []
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True, verify=True) as client:
+        for name, url in urls.items():
+            deadline = time.monotonic() + wait_s
+            last = ""
+            while True:
+                try:
+                    resp = await client.get(_reachable(url))
+                    if resp.status_code < 400:
+                        await emit("info", f"{name} {url} → HTTP {resp.status_code}")
+                        break
+                    last = f"HTTP {resp.status_code}"
+                except httpx.HTTPError as exc:
+                    last = type(exc).__name__
+                if time.monotonic() > deadline:
+                    problems.append(f"{name} {url} did not answer successfully within {wait_s}s (last: {last})")
+                    break
+                await asyncio.sleep(5)
+    return problems
+
+
+async def _live_health(ctx: GateContext, emit: Emit) -> GateResult:
+    outputs = read_outputs(ctx.product_dir)
+    if outputs is None:
+        return GateResult(False, "deploy/outputs.json is missing or not valid JSON")
+    urls = output_urls(outputs)
+    if not urls:
+        return GateResult(False, "deploy/outputs.json has no web_url or api_url")
+    if ctx.simulated:
+        await emit("warn", f"Simulated run: {len(urls)} URL(s) recorded, not called")
+        return GateResult(True, "Skipped (simulated run)")
+    problems = await check_urls(urls, emit, int(os.environ.get("SPECLOOM_LIVE_WAIT_S", "300")))
+    if problems:
+        return GateResult(False, "Deployment is not live:\n" + "\n".join(f"- {p}" for p in problems))
+    return GateResult(True, f"{len(urls)} live URL(s) answering")
 
 
 def _non_empty(path: Path) -> bool:
@@ -291,6 +461,10 @@ _GATES = {
     "merge": _merge,
     "certify": _certify,
     "review_verdict": _review_verdict,
+    "guidelines_checklist": _guidelines_checklist,
+    "infra_policy": _infra_policy,
+    "infra_verify": _infra_verify,
+    "live_health": _live_health,
     "perf": _perf,
     "finalize": _finalize,
 }

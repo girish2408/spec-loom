@@ -63,3 +63,33 @@ use door B.
 ## 7. Out of scope for v0.1
 Remote cloud deploy, per-task container sandboxes, SSO/RBAC enforcement, Jira/ServiceNow intake, billing,
 multi-tenancy.
+
+## 8. End-to-end delivery (v0.2)
+The minimum a requester gives is **an idea and a deployment target**. Everything else has a default.
+
+| Input | Required | Default |
+|---|---|---|
+| Idea (name + description) | yes | — |
+| Deployment target: `local`, `railway`, `azure`, `aws`, `gcp` | yes | `local` |
+| Region | no | the cloud pack's default region, or the first region your guidelines allow |
+| Your infra & security guidelines (paste or upload .md/.txt) | no | the Org Profile's guardrail pack |
+| Platforms, features, stack, autonomy, harness, budget | no | Org Profile defaults |
+
+Rules:
+1. **Guidelines become gates.** When guidelines are given, task **T00** turns them into `docs/spec/guardrails.md`
+   (human-readable) and `docs/spec/guardrails.yaml` (allowed regions, allowed/forbidden services, required tags,
+   security controls). The raw guidelines are also given to every agent. The `infra_policy` gate checks infra code
+   against `guardrails.yaml` and sends violations back to the infra tasks.
+2. **Readiness before launch.** A run that deploys to a cloud with a real harness is refused at creation if the
+   cloud's credentials or CLI are missing, with the exact variables to set.
+3. **Real deployment.** T17 deploys with the cloud pack's method and writes `deploy/outputs.json`
+   (`web_url`, `api_url`, `resources`). Gates then verify: the cloud resources exist (`infra_verify`), every URL
+   answers (`live_health`), and T18's k6 thresholds pass against the live URL (`perf`).
+4. **Provisioning by an infra team.** If the guardrail pack says `provisioning.mode: request-file`, T11 writes the
+   infra request, the run waits for the infra team's approval, then `infra_verify` confirms the resources exist
+   before deploying.
+5. **Delivered = live.** The run board shows the live URLs, mobile build links (when an Expo token is set) and the
+   resources created.
+
+## 9. Autonomy level L0
+L0 inserts a human sign-off after **every** agent task (strictest; matches fully supervised delivery). L1–L3 as in §4.

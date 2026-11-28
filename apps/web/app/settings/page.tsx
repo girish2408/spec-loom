@@ -38,6 +38,31 @@ export default function Settings() {
             </table>
           </div>
           <div className="card">
+            <h2>Deployment targets</h2>
+            <p className="muted small">A target must be ready before a real (non-simulated) run can deploy to it.</p>
+            <table className="tbl">
+              <thead>
+                <tr><th>Target</th><th>Status</th><th>What is missing</th></tr>
+              </thead>
+              <tbody>
+                {meta.clouds.map((c) => (
+                  <tr key={c.id}>
+                    <td><b>{c.name}</b><div className="small muted">default region {c.default_region}</div></td>
+                    <td><span className={`badge ${c.ready ? "passed" : "failed"}`}>{c.ready ? "ready" : "not ready"}</span></td>
+                    <td className="small">
+                      {c.ready ? "—" : (
+                        <>
+                          {c.missing_env.length > 0 && <div>Set in .env: <code>{c.missing_env.join(", ")}</code></div>}
+                          {c.missing_cli.length > 0 && <div>Install CLI in the API image: <code>{c.missing_cli.join(", ")}</code></div>}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="card">
             <h2>AI harnesses</h2>
             <table className="tbl">
               <thead>

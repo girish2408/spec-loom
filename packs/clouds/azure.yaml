@@ -1,0 +1,13 @@
+id: azure
+name: Microsoft Azure
+description: Azure Container Apps + Azure Database for PostgreSQL + Key Vault, provisioned with OpenTofu.
+default_region: uaenorth
+credentials: [AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID]
+cli: az
+deploy: |
+  Log in with `az login --service-principal` using the AZURE_* variables. Provision with OpenTofu in infra/azure/:
+  resource group {slug}-{env}, Container Apps environment, one Container App per service, Azure Database for
+  PostgreSQL flexible server (private access), Key Vault for secrets, Log Analytics. Tag every resource with
+  app={slug} plus the tags your guidelines require. Build images with `az acr build` into a project ACR.
+  Write deploy/outputs.json with web_url, api_url and the resource IDs.
+verify: "az resource list --tag app={slug} --query 'length(@)' -o tsv"
