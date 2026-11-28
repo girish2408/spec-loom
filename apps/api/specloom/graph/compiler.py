@@ -13,6 +13,7 @@ from ..intake import Intake
 
 SPEC = "docs/spec"
 FEATURES_PER_NODE = 3
+FIX_LOOPS = 3  # converge loop: how often a failed gate may send work back (architecture.md §4.6)
 
 
 @dataclass
@@ -165,7 +166,8 @@ def _graph_new(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
     n.extend(w1)
     w1_keys = [x.key for x in w1]
     n.append(_gate("g.analyze", "Spec consistency check", 1, w1_keys, "spec_consistency",
-                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"]))
+                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"],
+                   fix_targets=w1_keys, max_loops=FIX_LOOPS))
     n.append(_approval("a.analyze", "Approve the specification", 1, ["g.analyze"], org, "analyze", a))
 
     contracts = [
@@ -196,13 +198,16 @@ def _graph_new(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
 
     n.append(NodeSpec("w4.e2e", "End-to-end tests per user story", 4, "qa", "qa", "agent", w4_deps,
                       ["tests/e2e/**"], "Write one end-to-end test per user story against the running stack."))
-    n.append(_gate("g.tests", "Full test suite", 4, ["w4.e2e"], "test_suite", lanes=lanes))
-    n.append(_gate("g.security", "Security + policy scan", 4, w4_deps, "security_scan"))
+    code_keys = [b.key for b in builds if b.lane != "docs"]
+    n.append(_gate("g.tests", "Full test suite", 4, ["w4.e2e"], "test_suite", lanes=lanes,
+                   fix_targets=[*code_keys, "w4.e2e"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, w4_deps, "security_scan",
+                   fix_targets=code_keys, max_loops=FIX_LOOPS))
     n.append(_approval("a.release", "Approve release", 4, ["g.tests", "g.security"], org, "release", a))
     n.append(NodeSpec("w5.deploy", "Local deployment (docker compose)", 5, "infra", "devops", "agent",
                       ["a.release"], lane_owns(stack, "infra"),
                       "Make `docker compose up` start the full product locally; document ports in README."))
-    n.append(_gate("g.smoke", "Smoke test", 5, ["w5.deploy"], "smoke"))
+    n.append(_gate("g.smoke", "Smoke test", 5, ["w5.deploy"], "smoke", fix_targets=["w5.deploy"], max_loops=FIX_LOOPS))
     n.append(NodeSpec("w6.converge", "Spec-vs-code traceability", 6, "architecture", "architect", "agent",
                       ["g.smoke"], [f"{SPEC}/traceability.md"],
                       "Map every story to code, tests and contract operations; list any gaps.", tier="cheap"))
@@ -231,9 +236,10 @@ def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str) -> lis
                       "List the files, contracts and lanes this change touches and the tests that must be re-run."))
     builds = _build_nodes(lanes, intake, stack, ["w1.delta", "w1.impact"], 3, "Fix" if is_bug else "Implement", "w3")
     n.extend(builds)
-    n.append(_gate("g.tests", "Full test suite (regression included)", 4, [b.key for b in builds], "test_suite",
-                   lanes=lanes))
-    n.append(_gate("g.security", "Security + policy scan", 4, [b.key for b in builds], "security_scan"))
+    keys = [b.key for b in builds]
+    n.append(_gate("g.tests", "Full test suite (regression included)", 4, keys, "test_suite",
+                   lanes=lanes, fix_targets=keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan", fix_targets=keys, max_loops=FIX_LOOPS))
     merge_deps = ["g.tests", "g.security"]
     if not is_bug:
         n.append(_approval("a.merge", "Approve feature merge", 4, merge_deps, org, "feature_merge", a))
@@ -273,7 +279,8 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
                       "Compare the app with the company standard stack and Org Profile; plan the migration.",
                       tier="frontier"))
     n.append(_gate("g.analyze", "Spec consistency check", 1, ["w1.gap"], "spec_consistency",
-                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/gap-plan.md"]))
+                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/gap-plan.md"],
+                   fix_targets=[*[r.key for r in reverse], "w1.gap"], max_loops=FIX_LOOPS))
     n.append(_approval("a.gap", "Approve migration plan", 1, ["g.analyze"], org, "gap_plan", a))
     n.append(_gate("g.freeze", "Contract freeze v1.0", 2, ["a.gap"], "contract_freeze",
                    required_files=[f"{SPEC}/contracts/openapi.yaml"]))
@@ -282,8 +289,9 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
                            ["g.freeze"], lane_owns(stack, "infra"), "Create docker-compose and CI for the new stack."))
     n.extend(builds)
     keys = [b.key for b in builds]
-    n.append(_gate("g.tests", "Full suite incl. characterization parity", 4, keys, "test_suite", lanes=lanes))
-    n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan"))
+    n.append(_gate("g.tests", "Full suite incl. characterization parity", 4, keys, "test_suite", lanes=lanes,
+                   fix_targets=keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan", fix_targets=keys, max_loops=FIX_LOOPS))
     n.append(_gate("g.certify", "Compliance score vs Org Profile", 5, ["g.tests", "g.security"], "certify"))
     n.append(NodeSpec("w6.evidence", "Evidence pack and handover", 6, "docs", "tech-writer", "agent", ["g.certify"],
                       lane_owns(stack, "docs"), "Write README, runbook and the compliance evidence summary.",

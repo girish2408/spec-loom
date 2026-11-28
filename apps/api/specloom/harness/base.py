@@ -67,11 +67,18 @@ def render_prompt(task: TaskEnvelope) -> str:
     features = task.params.get("features") or product.get("features") or []
     feature_text = "\n".join(f"  - {f}" for f in features) or "  - (see docs/spec/prd.md)"
     extra = "\n".join(f"  - {p}" for p in task.extra_dirs)
+    feedback = task.params.get("feedback")
+    fix_block = (
+        "# FIX REQUIRED (converge loop)\nA quality gate rejected the previous output of this task. Fix every issue below "
+        f"inside the paths you own, keep what already works, and add a test that proves the fix.\n{feedback}\n"
+        if feedback else ""
+    )
     return f"""You are the {task.role} on a SpecLoom delivery team. Work autonomously and do not ask questions.
 
 # Task {task.node_key}: {task.title}
 {task.instructions}
 
+{fix_block}
 # Product
 Name: {product.get('name')}
 Door: {product.get('door')}

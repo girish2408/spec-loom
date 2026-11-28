@@ -90,7 +90,8 @@ async def _test_suite(ctx: GateContext, emit: Emit) -> GateResult:
         for line in out.splitlines()[-15:]:
             await emit("debug", f"[{lane}] {line}")
         if code != 0:
-            return GateResult(False, f"Tests failed in lane '{lane}' (exit {code})")
+            tail = "\n".join(out.splitlines()[-40:])
+            return GateResult(False, f"Tests failed in lane '{lane}' (exit {code}). Last output:\n{tail}")
         ran += 1
     if ran == 0:
         return GateResult(False, "No test commands could run (fails closed)")
@@ -130,7 +131,8 @@ async def _security_scan(ctx: GateContext, emit: Emit) -> GateResult:
     for finding in findings[:20]:
         await emit("error", finding)
     if findings:
-        return GateResult(False, f"{len(findings)} policy finding(s)")
+        detail = "\n".join(f"- {f}" for f in findings[:30])
+        return GateResult(False, f"{len(findings)} policy finding(s) (rule: file):\n{detail}")
     await emit("info", f"{len(rules)} policy rule(s) checked, no findings")
     return GateResult(True, "No security or policy findings")
 

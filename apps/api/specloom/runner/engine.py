@@ -228,12 +228,22 @@ class RunManager:
                 result = await run_gate(n["check"] or "", gate_ctx, emit)
             except Exception as exc:  # gates fail closed
                 result = type("R", (), {"ok": False, "summary": f"Gate error: {exc}"})()
+            if self._stale(run_id, key):
+                return
             if result.ok:
                 self._set_node(run_id, key, status="passed", summary=result.summary, finished_at=now())
                 await emit("info", f"Gate passed: {result.summary}")
-            else:
-                self._set_node(run_id, key, status="failed", summary=result.summary, finished_at=now())
-                await emit("error", f"Gate failed: {result.summary}")
+                return
+            await emit("error", f"Gate failed: {result.summary}")
+            loop = await asyncio.to_thread(self._start_fix_loop, run_id, key, result.summary)
+            if loop:
+                await emit("warn", loop)
+                return
+            has_loop = bool((n["params"] or {}).get("fix_targets"))
+            self._set_node(run_id, key, status="failed", finished_at=now(),
+                           summary=result.summary + (" (no fix loops left)" if has_loop else ""))
+            if has_loop:
+                await emit("error", "Converge loop exhausted: no fix loops left, the run stops here")
             return
 
         # agent node
@@ -259,6 +269,9 @@ class RunManager:
             self._fail_or_retry(run_id, key, f"Harness error: {exc}")
             return
         self._add_cost(run_id, key, result.cost_usd)
+        if self._stale(run_id, key):
+            await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")
+            return
         if not result.ok:
             await emit("error", f"Task failed: {result.summary[:300]}")
             self._fail_or_retry(run_id, key, result.summary)
@@ -267,10 +280,54 @@ class RunManager:
         self._set_node(run_id, key, status="passed", summary=result.summary, finished_at=now())
         await emit("info", f"Done{' (committed)' if committed else ''}: {n['title']}")
 
+    def _stale(self, run_id: int, key: str) -> bool:
+        """True when a fix loop reset this node while it was running; its result must be discarded."""
+        return self._nodes_status(run_id, key) != "running"
+
+    def _start_fix_loop(self, run_id: int, gate_key: str, failure: str) -> str | None:
+        """Converge loop (architecture.md §4.6). Returns an event message, or None if no loop is possible."""
+        with session_scope() as s:
+            nodes = {n.key: n for n in s.scalars(select(Node).where(Node.run_id == run_id))}
+            gate = nodes[gate_key]
+            params = dict(gate.params or {})
+            targets = [t for t in params.get("fix_targets", []) if t in nodes]
+            used, limit = int(params.get("loops_used", 0)), int(params.get("max_loops", 0))
+            if not targets or used >= limit:
+                return None
+            loop_no = used + 1
+            children: dict[str, list[str]] = {}
+            for node in nodes.values():
+                for dep in node.depends_on or []:
+                    children.setdefault(dep, []).append(node.key)
+            reset, frontier = set(targets), list(targets)
+            while frontier:
+                for child in children.get(frontier.pop(), []):
+                    if child not in reset:
+                        reset.add(child)
+                        frontier.append(child)
+            feedback = f"Loop {loop_no}/{limit} — gate '{gate.title}' failed:\n{failure[:3000]}"
+            for key in reset:
+                node = nodes[key]
+                node.status = "pending"
+                node.attempts = 0
+                node.finished_at = None
+                if key in targets:
+                    node.params = {**(node.params or {}), "feedback": feedback}
+                    node.summary = f"Sent back by fix loop {loop_no}/{limit}"
+                if node.handler == "approval":
+                    for appr in s.scalars(select(Approval).where(Approval.run_id == run_id, Approval.node_key == key)):
+                        s.delete(appr)
+            gate.params = {**params, "loops_used": loop_no}
+            gate.summary = f"Fix loop {loop_no}/{limit}: {failure[:500]}"
+        return (f"Fix loop {loop_no}/{limit}: sending the failure back to {len(targets)} task(s) "
+                f"({', '.join(sorted(targets)[:6])}); {len(reset)} task(s) will re-run")
+
     def _fail_or_retry(self, run_id: int, key: str, summary: str) -> None:
         with session_scope() as s:
             node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
             assert node is not None
+            if node.status != "running":
+                return  # reset by a fix loop meanwhile
             if node.attempts < node.max_attempts:
                 node.status = "pending"
                 node.summary = f"Retrying after: {summary[:500]}"

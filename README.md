@@ -69,6 +69,9 @@ Idea / change / repo
           ─► W5 Deploy ─► W6 Converge ─► Delivered
 ```
 
+When a gate fails (tests, security scan, spec check, smoke test), the **converge loop** sends the exact failure
+back to the tasks that can fix it and re-runs them — up to 3 times — before the run stops.
+
 See [docs/specs/architecture.md](docs/specs/architecture.md) for the full design.
 
 ## Repository layout

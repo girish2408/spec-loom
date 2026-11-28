@@ -171,6 +171,12 @@ export default function Learn() {
                 not pass. <b>Cancel</b> stops immediately.
               </li>
               <li>The cost meter shows spend against the budget. SpecLoom refuses to start a task that would exceed it.</li>
+              <li>
+                <b>Fix loops:</b> when a check fails (tests, security scan, spec consistency, smoke test), SpecLoom
+                sends the exact failure back to the tasks that can fix it and re-runs them and the check — up to 3
+                times. You will see cards go back to pending and a “Fix loop 1/3” line in the log. Only after 3
+                failed loops does the run stop and ask for you.
+              </li>
             </ul>
           </section>
 

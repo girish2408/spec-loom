@@ -1,0 +1,75 @@
+"""Converge loop: a failed gate sends its failure back to the upstream agents, which fix it, then the gate re-runs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from specloom import harness as harness_mod
+from specloom.harness.simulated import SimulatedHarness
+from specloom.main import app
+
+from .test_e2e import NEW, _wait
+
+LEAK = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
+
+
+class LeakyHarness(SimulatedHarness):
+    """Backend build leaks a private key; it only cleans up once it receives gate feedback."""
+
+    def __init__(self, fixes_after: int | None) -> None:
+        self.fixes_after = fixes_after  # None = never fixes
+        self.feedback_seen: list[str] = []
+
+    async def run(self, task, workdir: Path, emit):
+        result = await super().run(task, workdir, emit)
+        if task.node_key.startswith("w3.backend"):
+            leak = workdir / "services" / "api" / "key.pem"
+            feedback = task.params.get("feedback")
+            if feedback:
+                self.feedback_seen.append(feedback)
+            fixed = feedback and self.fixes_after is not None and len(self.feedback_seen) >= self.fixes_after
+            if fixed:
+                leak.unlink(missing_ok=True)
+            else:
+                leak.parent.mkdir(parents=True, exist_ok=True)
+                leak.write_text(LEAK)
+        return result
+
+
+@pytest.fixture
+def leaky(request):
+    original = harness_mod.get_harness("simulated")
+    fake = LeakyHarness(request.param)
+    harness_mod.register(fake)
+    yield fake
+    harness_mod.register(original)
+
+
+@pytest.mark.parametrize("leaky", [1], indirect=True)
+def test_failed_gate_loops_back_and_fixes(isolated_env, leaky):
+    with TestClient(app) as client:
+        run_id = client.post("/projects", json={**NEW, "autonomy": "L3", "features": ["Book slot"]}).json()["run_id"]
+        client.post(f"/runs/{run_id}/actions", json={"action": "start"})
+        detail = _wait(client, run_id, {"passed", "failed"}, timeout=90)
+        events = client.get(f"/runs/{run_id}/events/list?limit=2000").json()
+        assert detail["run"]["status"] == "passed", [n for n in detail["nodes"] if n["status"] == "failed"]
+        assert any("Fix loop 1/3" in e["message"] for e in events)
+        assert leaky.feedback_seen and "no-private-keys" in leaky.feedback_seen[0]
+        sec = next(n for n in detail["nodes"] if n["key"] == "g.security")
+        assert sec["status"] == "passed"
+
+
+@pytest.mark.parametrize("leaky", [None], indirect=True)
+def test_loop_gives_up_after_max_loops(isolated_env, leaky):
+    with TestClient(app) as client:
+        run_id = client.post("/projects", json={**NEW, "autonomy": "L3", "features": ["Book slot"]}).json()["run_id"]
+        client.post(f"/runs/{run_id}/actions", json={"action": "start"})
+        detail = _wait(client, run_id, {"passed", "failed"}, timeout=120)
+        assert detail["run"]["status"] == "failed"
+        events = client.get(f"/runs/{run_id}/events/list?limit=2000").json()
+        assert any("Fix loop 3/3" in e["message"] for e in events)
+        assert any("no fix loops left" in e["message"] for e in events)
+        assert len(leaky.feedback_seen) == 3

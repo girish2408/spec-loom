@@ -62,6 +62,18 @@ Per-door graphs:
 4. Before each agent node the budget governor checks `spent + estimate <= budget`; otherwise the run fails with
    `budget_exceeded`.
 5. On API restart, runs left `running` become `interrupted`; **Resume** re-queues every node not `passed`.
+6. **Converge loop.** A gate may declare `fix_targets` (the agent tasks that can fix what it checks) and
+   `max_loops` (default 3). When such a gate fails and loops remain, the runner: attaches the failure as
+   `feedback` to each fix target, resets the targets and everything downstream of them (including the gate) to
+   `pending`, withdraws any approvals in that range so humans re-approve the new output, and continues. Results of
+   tasks that were reset while still running are discarded. When no loops remain, the gate fails and the run fails.
+
+   | Gate | Fix targets |
+   |---|---|
+   | Spec consistency | Wave 1 spec tasks |
+   | Test suite | Build tasks (+ e2e task) |
+   | Security / policy scan | Build tasks |
+   | Smoke test | Deploy task |
 
 ## 5. Harness Adapter interface
 ```python
