@@ -95,17 +95,20 @@ def _gate(key: str, title: str, wave: int, deps: list[str], check: str, **params
 
 
 def _build_nodes(
-    lanes: list[str], intake: Intake, stack: dict, deps: list[str], wave: int, verb: str, prefix: str
+    lanes: list[str], intake: Intake, stack: dict, deps: list[str], wave: int, verb: str, prefix: str,
+    numbers: dict[str, str] | None = None,
 ) -> list[NodeSpec]:
     nodes: list[NodeSpec] = []
     groups = _chunks(intake.features, FEATURES_PER_NODE)
     for lane in lanes:
+        tag = (numbers or {}).get(lane)
         for idx, group in enumerate(groups, start=1):
             scope = ", ".join(group) if group else "all features in the PRD"
+            key_prefix = f"{tag.lower()}.{lane}" if tag else f"{prefix}.{lane}"
             nodes.append(
                 NodeSpec(
-                    key=f"{prefix}.{lane}.f{idx:02d}",
-                    title=f"{verb} {lane}: {scope}"[:230],
+                    key=f"{key_prefix}.f{idx:02d}",
+                    title=(f"{tag} · " if tag else "") + f"{verb} {lane}: {scope}"[:220],
                     wave=wave,
                     lane=lane,
                     role=f"{lane}-engineer",
@@ -136,82 +139,113 @@ def _l1_checkpoint(nodes: list[NodeSpec], key: str, title: str, wave: int, deps:
 # ---------------------------------------------------------------------------- doors
 
 
+def _agent(no: str, key: str, title: str, wave: int, lane: str, role: str, deps: list[str], owns: list[str],
+           instructions: str, tier: str = "standard", sections: dict[str, list[str]] | None = None) -> NodeSpec:
+    """A numbered spine task (T01..T19). `sections` are headings the task's own loop checks for."""
+    return NodeSpec(key=key, title=f"{no} · {title}", wave=wave, lane=lane, role=role, handler="agent",
+                    depends_on=deps, owns=owns, instructions=instructions, tier=tier,
+                    params={"task_no": no, "sections": sections or {}})
+
+
 def _graph_new(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
+    """The 19-task spine. Each agent task runs its own do -> check -> fix loop; gates add an outer loop."""
     a = intake.autonomy
     lanes = build_lanes(intake, stack)
     has_ui = any(lane in lanes for lane in ("web", "mobile", "ios", "android"))
     n: list[NodeSpec] = []
 
-    n.append(NodeSpec("w0.clarify", "Clarify intake and log assumptions", 0, "product", "analyst", "agent",
-                      owns=[f"{SPEC}/intake.md", f"{SPEC}/assumptions.md"], tier="cheap",
-                      instructions="Turn the intake into intake.md (goals, users, scope, out-of-scope) and list every "
-                                   "assumption with its reason in assumptions.md."))
-    w1 = [
-        NodeSpec("w1.prd", "Product requirements + user stories", 1, "product", "pm", "agent", ["w0.clarify"],
-                 [f"{SPEC}/prd.md"], "Write prd.md: features (numbered F01..), user stories with acceptance criteria."),
-        NodeSpec("w1.architecture", "Solution architecture + ADRs", 1, "architecture", "architect", "agent",
-                 ["w0.clarify"], [f"{SPEC}/architecture.md", f"{SPEC}/adr/**"],
-                 "Write architecture.md (components, data flow, deployment) and ADRs for key decisions.",
-                 tier="frontier"),
-        NodeSpec("w1.threat", "Threat model (STRIDE)", 1, "security", "security", "agent", ["w0.clarify"],
-                 [f"{SPEC}/threat-model.md"], "Write a STRIDE threat model with mitigations mapped to the guardrails.",
-                 tier="frontier"),
-        NodeSpec("w1.infra", "Infrastructure plan vs guardrails", 1, "infra", "cloud-architect", "agent",
-                 ["w0.clarify"], [f"{SPEC}/infra-plan.md"],
-                 "Write infra-plan.md: resources, environments, cost estimate; only services allowed by the pack."),
-    ]
+    # ---- Business (W0-W1)
+    n.append(_agent("T01", "t01.clarify", "Clarify requirement + assumptions", 0, "business", "business-analyst", [],
+                    [f"{SPEC}/intake.md", f"{SPEC}/assumptions.md"],
+                    "Turn the intake into intake.md (goals, users, scope, out of scope). List every assumption with "
+                    "its reason in assumptions.md.", tier="cheap",
+                    sections={f"{SPEC}/intake.md": ["## Goals", "## Users", "## Scope"]}))
+    n.append(_agent("T02", "t02.brd", "Business requirements (BRD)", 1, "business", "product-manager", ["t01.clarify"],
+                    [f"{SPEC}/brd.md"], "Write brd.md: problem, objectives, KPIs, constraints, risks.",
+                    sections={f"{SPEC}/brd.md": ["## Objectives", "## Constraints"]}))
+    n.append(_agent("T03", "t03.stories", "Features + user stories", 1, "business", "business-analyst", ["t02.brd"],
+                    [f"{SPEC}/prd.md"],
+                    "Write prd.md: numbered features (F01..) and user stories with acceptance criteria for each.",
+                    sections={f"{SPEC}/prd.md": ["## Features", "## User stories"]}))
+    # ---- Design / Security / Infrastructure (W1, parallel)
     if has_ui:
-        w1.append(NodeSpec("w1.ux", "UX flows and screen list", 1, "design", "ux", "agent", ["w0.clarify"],
-                           [f"{SPEC}/ux.md"], "Write ux.md: user flows, screen inventory, accessibility notes."))
-    n.extend(w1)
-    w1_keys = [x.key for x in w1]
-    n.append(_gate("g.analyze", "Spec consistency check", 1, w1_keys, "spec_consistency",
+        n.append(_agent("T04", "t04.ux", "UX flows + screen inventory", 1, "design", "ux-designer", ["t03.stories"],
+                        [f"{SPEC}/ux.md"], "Write ux.md: user flows, screen inventory, accessibility notes.",
+                        sections={f"{SPEC}/ux.md": ["## Flows", "## Screens"]}))
+    n.append(_agent("T05", "t05.architecture", "Solution architecture + ADRs", 1, "design", "solution-architect",
+                    ["t02.brd"], [f"{SPEC}/architecture.md", f"{SPEC}/adr/**"],
+                    "Write architecture.md (components, data flow, deployment) and an ADR per key decision.",
+                    tier="frontier", sections={f"{SPEC}/architecture.md": ["## Components", "## Deployment"]}))
+    n.append(_agent("T06", "t06.threat", "Threat model (STRIDE)", 1, "security", "security-engineer", ["t02.brd"],
+                    [f"{SPEC}/threat-model.md"], "Write a STRIDE threat model with mitigations mapped to the guardrails.",
+                    tier="frontier", sections={f"{SPEC}/threat-model.md": ["## Threats", "## Mitigations"]}))
+    n.append(_agent("T07", "t07.infra", "Infrastructure plan vs guardrails", 1, "infrastructure", "cloud-architect",
+                    ["t02.brd"], [f"{SPEC}/infra-plan.md"],
+                    "Write infra-plan.md: resources, environments, cost estimate; only services the pack allows.",
+                    sections={f"{SPEC}/infra-plan.md": ["## Resources", "## Cost"]}))
+    w1 = [x.key for x in n if x.wave == 1]
+    n.append(_gate("g.analyze", "Spec consistency check", 1, w1, "spec_consistency",
                    required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"],
-                   fix_targets=w1_keys, max_loops=FIX_LOOPS))
+                   fix_targets=w1, max_loops=FIX_LOOPS))
     n.append(_approval("a.analyze", "Approve the specification", 1, ["g.analyze"], org, "analyze", a))
 
-    contracts = [
-        NodeSpec("w2.api", "API contract (OpenAPI 3.1)", 2, "architecture", "architect", "agent", ["a.analyze"],
-                 [f"{SPEC}/contracts/openapi.yaml"], "Write the complete OpenAPI 3.1 contract for every story."),
-        NodeSpec("w2.data", "Data schema + migrations plan", 2, "backend", "data-engineer", "agent", ["a.analyze"],
-                 [f"{SPEC}/contracts/schema.sql"], "Write the relational schema with keys, indexes and constraints."),
-        NodeSpec("w2.iac", "Infrastructure skeleton", 2, "infra", "devops", "agent", ["a.analyze"],
-                 lane_owns(stack, "infra"), "Create the local docker-compose and CI skeleton for the product."),
+    # ---- Contracts (W2, parallel)
+    w2 = [
+        _agent("T08", "t08.api", "API contract (OpenAPI 3.1)", 2, "application", "api-engineer", ["a.analyze"],
+               [f"{SPEC}/contracts/openapi.yaml"], "Write the complete OpenAPI 3.1 contract covering every user story."),
+        _agent("T09", "t09.data", "Data schema + migrations plan", 2, "application", "data-engineer", ["a.analyze"],
+               [f"{SPEC}/contracts/schema.sql"], "Write the relational schema with keys, indexes and constraints."),
+        _agent("T11", "t11.iac", "Infra as code + CI skeleton", 2, "infrastructure", "devops-engineer", ["a.analyze"],
+               lane_owns(stack, "infra"), "Create the local docker-compose, IaC skeleton and CI pipeline."),
     ]
     if has_ui:
-        contracts.append(NodeSpec("w2.tokens", "Design tokens + component list", 2, "design", "ux", "agent",
-                                  ["a.analyze"], [f"{SPEC}/contracts/design-tokens.json"],
-                                  "Write design tokens (colour, type, spacing, radius) and the component list."))
-    n.extend(contracts)
-    n.append(_gate("g.freeze", "Contract freeze v1.0", 2, [c.key for c in contracts], "contract_freeze",
+        w2.append(_agent("T10", "t10.tokens", "Design tokens + component list", 2, "design", "ux-designer",
+                         ["a.analyze"], [f"{SPEC}/contracts/design-tokens.json"],
+                         "Write design tokens (colour, type, spacing, radius) and the component list."))
+    n.extend(w2)
+    n.append(_gate("g.freeze", "Contract freeze v1.0", 2, [c.key for c in w2], "contract_freeze",
                    required_files=[f"{SPEC}/contracts/openapi.yaml", f"{SPEC}/contracts/schema.sql"]))
     build_dep = _l1_checkpoint(n, "a.contracts", "Approve frozen contracts", 2, ["g.freeze"], a) or "g.freeze"
 
-    builds = _build_nodes(lanes, intake, stack, [build_dep], 3, "Build", "w3")
-    builds.append(NodeSpec("w3.docs", "Product README and runbook", 3, "docs", "tech-writer", "agent", [build_dep],
-                           lane_owns(stack, "docs"), "Write README.md (setup, run, test) and docs/runbook.md.",
-                           tier="cheap"))
+    # ---- Application build (W3, fan-out per lane x feature group)
+    numbers = {"backend": "T12", "web": "T13", "mobile": "T14", "ios": "T14", "android": "T14"}
+    builds = _build_nodes(lanes, intake, stack, [build_dep], 3, "Build", "t", numbers)
+    code_keys = [b.key for b in builds]
     n.extend(builds)
-    build_keys = [b.key for b in builds]
-    after_build = _l1_checkpoint(n, "a.build", "Approve build output", 3, build_keys, a)
-    w4_deps = [after_build] if after_build else build_keys
+    n.append(_agent("T15", "t15.review", "Code review per lane", 3, "quality", "code-reviewer", code_keys,
+                    [f"{SPEC}/reviews/**"],
+                    "Review every lane's code against the contracts, guardrails and coding standards. Write one "
+                    "file per lane in docs/spec/reviews/<lane>.md listing findings, ending with a line "
+                    "'Verdict: APPROVED' or 'Verdict: CHANGES REQUESTED'.", tier="frontier"))
+    n.append(_gate("g.review", "Review verdicts", 3, ["t15.review"], "review_verdict",
+                   fix_targets=code_keys, max_loops=FIX_LOOPS))
+    after_build = _l1_checkpoint(n, "a.build", "Approve build output", 3, ["g.review"], a) or "g.review"
 
-    n.append(NodeSpec("w4.e2e", "End-to-end tests per user story", 4, "qa", "qa", "agent", w4_deps,
-                      ["tests/e2e/**"], "Write one end-to-end test per user story against the running stack."))
-    code_keys = [b.key for b in builds if b.lane != "docs"]
-    n.append(_gate("g.tests", "Full test suite", 4, ["w4.e2e"], "test_suite", lanes=lanes,
-                   fix_targets=[*code_keys, "w4.e2e"], max_loops=FIX_LOOPS))
-    n.append(_gate("g.security", "Security + policy scan", 4, w4_deps, "security_scan",
+    # ---- Quality (W4)
+    n.append(_agent("T16", "t16.e2e", "End-to-end tests per user story", 4, "quality", "qa-lead", [after_build],
+                    ["tests/e2e/**"], "Write one end-to-end test per user story against the running stack."))
+    n.append(_gate("g.tests", "Full test suite", 4, ["t16.e2e"], "test_suite", lanes=lanes,
+                   fix_targets=[*code_keys, "t16.e2e"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, [after_build], "security_scan",
                    fix_targets=code_keys, max_loops=FIX_LOOPS))
     n.append(_approval("a.release", "Approve release", 4, ["g.tests", "g.security"], org, "release", a))
-    n.append(NodeSpec("w5.deploy", "Local deployment (docker compose)", 5, "infra", "devops", "agent",
-                      ["a.release"], lane_owns(stack, "infra"),
-                      "Make `docker compose up` start the full product locally; document ports in README."))
-    n.append(_gate("g.smoke", "Smoke test", 5, ["w5.deploy"], "smoke", fix_targets=["w5.deploy"], max_loops=FIX_LOOPS))
-    n.append(NodeSpec("w6.converge", "Spec-vs-code traceability", 6, "architecture", "architect", "agent",
-                      ["g.smoke"], [f"{SPEC}/traceability.md"],
-                      "Map every story to code, tests and contract operations; list any gaps.", tier="cheap"))
-    n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["w6.converge"], "finalize", version="1.0.0"))
+
+    # ---- Release (W5-W6)
+    n.append(_agent("T17", "t17.deploy", "Deploy (local docker compose)", 5, "infrastructure", "devops-engineer",
+                    ["a.release"], lane_owns(stack, "infra"),
+                    "Make `docker compose up` start the full product locally; document ports and URLs in README."))
+    n.append(_gate("g.smoke", "Smoke test", 5, ["t17.deploy"], "smoke", fix_targets=["t17.deploy"], max_loops=FIX_LOOPS))
+    n.append(_agent("T18", "t18.perf", "Smoke, scalability + latency tests", 5, "quality", "sre", ["g.smoke"],
+                    ["tests/perf/**"],
+                    "Write k6 scripts: smoke (1 user), scalability (ramp to 100 users), latency (p95 < 500 ms) with "
+                    "thresholds, plus tests/perf/README.md explaining how to run them."))
+    n.append(_gate("g.perf", "Performance thresholds", 5, ["t18.perf"], "perf", fix_targets=["t18.perf"],
+                   max_loops=FIX_LOOPS))
+    n.append(_agent("T19", "t19.converge", "Traceability + release notes", 6, "release", "release-manager",
+                    ["g.perf"], [f"{SPEC}/traceability.md", f"{SPEC}/release-notes.md"],
+                    "Map every story to code, tests and contract operations; list gaps; write release notes.",
+                    tier="cheap", sections={f"{SPEC}/traceability.md": ["## Traceability"]}))
+    n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["t19.converge"], "finalize", version="1.0.0"))
     return n
 
 

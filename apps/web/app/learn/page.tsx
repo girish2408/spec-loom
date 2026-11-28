@@ -5,6 +5,7 @@ import Link from "next/link";
 const SECTIONS = [
   ["what", "What SpecLoom does"],
   ["first-run", "Your first run (5 minutes)"],
+  ["tasks", "The 19 tasks and their loops"],
   ["doors", "Choosing a door"],
   ["board", "Reading the live board"],
   ["approvals", "Approvals and autonomy"],
@@ -14,6 +15,28 @@ const SECTIONS = [
   ["glossary", "Glossary"],
   ["faq", "FAQ & troubleshooting"],
 ] as const;
+
+const TASKS: [string, string, string][] = [
+  ["T01", "Clarified requirement + logged assumptions", "Business"],
+  ["T02", "Business requirements (BRD): objectives, KPIs, constraints", "Business"],
+  ["T03", "Features (F01…) and user stories with acceptance criteria", "Business"],
+  ["T04", "UX flows and screen inventory", "Design"],
+  ["T05", "Solution architecture + decision records (ADRs)", "Design"],
+  ["T06", "Threat model (STRIDE) with mitigations", "Security"],
+  ["T07", "Infrastructure plan checked against your guardrails", "Infrastructure"],
+  ["T08", "API contract (OpenAPI 3.1)", "Contracts"],
+  ["T09", "Data schema + migrations plan", "Contracts"],
+  ["T10", "Design tokens + component list", "Contracts"],
+  ["T11", "Infrastructure as code + CI pipeline skeleton", "Infrastructure"],
+  ["T12", "Backend build — one task per group of 3 features", "Application"],
+  ["T13", "Web build — one task per group of 3 features", "Application"],
+  ["T14", "Mobile build (iOS + Android) — per feature group", "Application"],
+  ["T15", "Code review per lane with a verdict", "Quality"],
+  ["T16", "End-to-end tests per user story", "Quality"],
+  ["T17", "Deployment (local docker compose)", "Release"],
+  ["T18", "Smoke, scalability and latency tests (k6 thresholds)", "Quality"],
+  ["T19", "Traceability matrix + release notes", "Release"],
+];
 
 const GLOSSARY: [string, string][] = [
   ["Spec", "The written description of the product in docs/spec/: PRD, architecture, contracts, threat model. The source of truth."],
@@ -105,6 +128,44 @@ export default function Learn() {
             </ol>
           </section>
 
+          <section id="tasks" className="card">
+            <h2>The 19 tasks and their loops</h2>
+            <p>
+              A new idea runs through 19 numbered tasks, like a full delivery team. You type the problem once; the
+              tasks run <b>by themselves</b>, in order where one needs another&apos;s output and <b>in parallel</b> where
+              they don&apos;t. You only step in at approvals (two at the default autonomy).
+            </p>
+            <table className="tbl">
+              <thead>
+                <tr><th>Task</th><th>What it produces</th><th>Phase</th></tr>
+              </thead>
+              <tbody>
+                {TASKS.map(([no, what, phase]) => (
+                  <tr key={no}><td><b>{no}</b></td><td>{what}</td><td className="small muted">{phase}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <h3 style={{ marginTop: "1rem" }}>Two kinds of loop</h3>
+            <div className="grid grid-2">
+              <div className="alert alert-info">
+                <b>🔁 Task loop (inside every task)</b>
+                <div className="small">
+                  The agent does the work → SpecLoom checks it (required files and sections present, only its own
+                  files touched, lint and tests pass for code) → anything wrong goes back to the same agent with the
+                  exact problems → repeat, up to 3 times. Cards show “🔁 2 loops” when this happened.
+                </div>
+              </div>
+              <div className="alert alert-info">
+                <b>↩ Fix loop (at every gate)</b>
+                <div className="small">
+                  When a gate fails — spec consistency, code review, tests, security scan, smoke or performance — the
+                  exact findings go back to the tasks that can fix them, which re-run, then the gate checks again. Up
+                  to 3 times before the run stops and asks for you.
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section id="doors" className="card">
             <h2>Choosing a door</h2>
             <table className="tbl">
@@ -160,7 +221,7 @@ export default function Learn() {
               </span>
               <span className="badge waiting">waiting — needs your approval</span>
               <span className="badge passed">passed</span>
-              <span className="badge failed">failed — retried once, then stops</span>
+              <span className="badge failed">failed — after 3 loops</span>
               <span className="badge">skipped — an earlier task failed</span>
             </div>
             <ul>

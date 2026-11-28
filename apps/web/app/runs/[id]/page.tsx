@@ -6,12 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, API_URL, ApiError, DOOR_LABEL, LogEvent, money, RunDetail, RunNode, when } from "@/lib/api";
 
 const WAVE_NAMES: Record<number, string> = {
-  0: "W0 · Clarify / assess",
-  1: "W1 · Discovery",
+  0: "W0 · Intake",
+  1: "W1 · Business · design · security",
   2: "W2 · Contracts",
-  3: "W3 · Build",
-  4: "W4 · Verify",
-  5: "W5 · Deploy / merge",
+  3: "W3 · Build + code review",
+  4: "W4 · Quality",
+  5: "W5 · Deploy + performance",
   6: "W6 · Converge",
 };
 const TERMINAL = new Set(["passed", "failed", "cancelled"]);
@@ -271,6 +271,8 @@ export default function RunBoard() {
                 <div className="m">
                   <Badge status={n.status} />
                   <span>{n.handler === "agent" ? n.lane : n.handler}</span>
+                  {n.task_loops > 1 && <span title="Times this task re-did its work until its own checks passed">🔁 {n.task_loops} loops</span>}
+                  {n.gate_loops > 0 && <span title="Times this check sent work back to be fixed">↩ {n.gate_loops} fix loop{n.gate_loops > 1 ? "s" : ""}</span>}
                   {n.cost_usd > 0 && <span>{money(n.cost_usd)}</span>}
                 </div>
               </button>
@@ -295,7 +297,8 @@ export default function RunBoard() {
                   {node.handler === "agent" && <tr><th>Model tier</th><td>{node.tier}</td></tr>}
                   <tr><th>Depends on</th><td>{node.depends_on.join(", ") || "—"}</td></tr>
                   <tr><th>Owns</th><td>{node.owns.map((o) => <code key={o} style={{ marginRight: 6 }}>{o}</code>)}{node.owns.length === 0 && "—"}</td></tr>
-                  <tr><th>Attempts</th><td>{node.attempts}</td></tr>
+                  {node.handler === "agent" && <tr><th>Task loops</th><td>{node.task_loops} of 3 used (do → check → fix)</td></tr>}
+                  {node.handler === "gate" && <tr><th>Fix loops</th><td>{node.gate_loops} of 3 used</td></tr>}
                   <tr><th>Cost</th><td>{money(node.cost_usd)}</td></tr>
                   <tr><th>Started / finished</th><td>{when(node.started_at)} / {when(node.finished_at)}</td></tr>
                 </tbody>

@@ -125,6 +125,9 @@ def node_dict(n: Node) -> dict[str, Any]:
         "tier": n.tier, "check": n.check, "approver": n.approver, "required": n.required,
         "depends_on": n.depends_on, "owns": n.owns, "status": n.status, "attempts": n.attempts,
         "cost_usd": round(n.cost_usd, 4), "summary": n.summary,
+        "task_no": (n.params or {}).get("task_no"),
+        "task_loops": (n.params or {}).get("task_loops_used", 0),
+        "gate_loops": (n.params or {}).get("loops_used", 0),
         "started_at": n.started_at.isoformat() if n.started_at else None,
         "finished_at": n.finished_at.isoformat() if n.finished_at else None,
     }

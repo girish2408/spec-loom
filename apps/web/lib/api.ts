@@ -47,6 +47,9 @@ export type RunNode = {
   attempts: number;
   cost_usd: number;
   summary: string;
+  task_no: string | null;
+  task_loops: number;
+  gate_loops: number;
   started_at: string | null;
   finished_at: string | null;
 };

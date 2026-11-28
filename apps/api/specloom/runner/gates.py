@@ -224,6 +224,45 @@ async def _finalize(ctx: GateContext, emit: Emit) -> GateResult:
     return GateResult(True, f"Released spec v{new}")
 
 
+async def _review_verdict(ctx: GateContext, emit: Emit) -> GateResult:
+    reviews = sorted((ctx.product_dir / SPEC / "reviews").glob("*.md"))
+    if not reviews:
+        return GateResult(False, "No code review files in docs/spec/reviews/ (fails closed)")
+    blocking = []
+    for path in reviews:
+        text = path.read_text("utf-8", errors="replace")
+        verdicts = re.findall(r"^\s*\**verdict\**\s*:\s*\**\s*(approved|changes requested)", text, re.I | re.M)
+        if not verdicts or verdicts[-1].lower() != "approved":
+            blocking.append(f"## {path.name}\n{text[-2500:]}")
+    if blocking:
+        return GateResult(False, "Code review requested changes:\n" + "\n\n".join(blocking))
+    await emit("info", f"{len(reviews)} review(s) approved")
+    return GateResult(True, f"{len(reviews)} review(s) approved")
+
+
+async def _perf(ctx: GateContext, emit: Emit) -> GateResult:
+    folder = ctx.product_dir / "tests" / "perf"
+    files = [p for p in folder.rglob("*") if p.is_file()] if folder.exists() else []
+    if not files:
+        return GateResult(False, "No performance tests in tests/perf/ (fails closed)")
+    if ctx.simulated:
+        await emit("warn", "Simulated run: performance scripts present, thresholds not executed")
+        return GateResult(True, "Skipped (simulated run)")
+    scripts = [p for p in files if p.suffix in (".js", ".ts")]
+    missing = [p.name for p in scripts if "thresholds" not in p.read_text("utf-8", errors="ignore")]
+    if not scripts or missing:
+        return GateResult(False, f"k6 scripts must define thresholds (smoke, scalability, latency). Missing in: "
+                                 f"{', '.join(missing) or 'no .js scripts found'}")
+    if shutil.which("k6"):
+        for script in scripts:
+            code, out = await _sh(f"k6 inspect {script.relative_to(ctx.product_dir)}", ctx.product_dir)
+            if code != 0:
+                return GateResult(False, f"k6 cannot load {script.name}:\n{out[-1500:]}")
+    else:
+        await emit("warn", "k6 not installed: scripts validated statically, not executed")
+    return GateResult(True, f"{len(scripts)} performance script(s) with thresholds")
+
+
 def _non_empty(path: Path) -> bool:
     if path.is_dir():
         return any(path.iterdir())
@@ -251,5 +290,7 @@ _GATES = {
     "smoke": _smoke,
     "merge": _merge,
     "certify": _certify,
+    "review_verdict": _review_verdict,
+    "perf": _perf,
     "finalize": _finalize,
 }

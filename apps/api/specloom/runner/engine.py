@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,11 +21,13 @@ from ..db import session_scope
 from ..harness import TaskEnvelope, get_harness
 from ..models import Approval, Event, Node, Project, Run
 from .gates import GateContext, run_gate
+from .task_checks import out_of_scope, revert_paths, uncommitted, verify_task
 
 log = logging.getLogger("specloom.runner")
 
 TERMINAL = {"passed", "failed", "skipped"}
 DONE_OK = {"passed", "skipped"}
+TASK_LOOPS = max(1, int(os.environ.get("SPECLOOM_TASK_LOOPS", "3")))
 TIER_ESTIMATE_USD = {"frontier": 1.50, "standard": 0.80, "cheap": 0.10}
 _seq_lock = threading.Lock()
 
@@ -246,39 +249,87 @@ class RunManager:
                 await emit("error", "Converge loop exhausted: no fix loops left, the run stops here")
             return
 
-        # agent node
+        # agent node: do -> check -> fix loop (architecture.md §4.7)
         harness = get_harness(ctx["harness_id"])
-        if ctx["harness_id"] != "simulated":
-            estimate = TIER_ESTIMATE_USD.get(n["tier"], 0.8)
-            spent = self._spent(run_id)
-            if spent + estimate > ctx["budget_usd"]:
-                self._set_node(run_id, key, status="failed", finished_at=now(),
-                               summary=f"Budget governor: ${spent:.2f} spent + ~${estimate:.2f} > ${ctx['budget_usd']:.2f}")
-                await emit("error", "Budget exceeded; task not started (Article IX)")
+        simulated = ctx["harness_id"] == "simulated"
+        base_params = dict(n["params"] or {})
+        gate_feedback = base_params.get("feedback")
+        problems: list[str] = []
+        summary = ""
+        for loop_no in range(1, TASK_LOOPS + 1):
+            if not simulated:
+                estimate = TIER_ESTIMATE_USD.get(n["tier"], 0.8)
+                spent = self._spent(run_id)
+                if spent + estimate > ctx["budget_usd"]:
+                    self._set_node(run_id, key, status="failed", finished_at=now(),
+                                   summary=f"Budget governor: ${spent:.2f} spent + ~${estimate:.2f} > ${ctx['budget_usd']:.2f}")
+                    await emit("error", "Budget exceeded; task not started (Article IX)")
+                    return
+            feedback = "\n\n".join(filter(None, [
+                gate_feedback,
+                (f"Your previous attempt (loop {loop_no - 1}/{TASK_LOOPS}) did not pass its acceptance checks:\n"
+                 + "\n".join(f"- {p}" for p in problems)) if problems else None,
+            ]))
+            params = {**base_params, "feedback": feedback} if feedback else {**base_params, "feedback": None}
+            envelope = TaskEnvelope(
+                node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=n["tier"],
+                instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"], stack=ctx["stack"],
+                guardrails=ctx["guardrails"], org=ctx["org"], params=params,
+                extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
+            )
+            if loop_no > 1:
+                await emit("warn", f"Task loop {loop_no}/{TASK_LOOPS}: fixing {len(problems)} problem(s)")
+            try:
+                result = await harness.run(envelope, product_dir, emit)
+            except Exception as exc:
+                await emit("error", f"Harness error: {exc}")
+                self._fail_or_retry(run_id, key, f"Harness error: {exc}")
                 return
-        envelope = TaskEnvelope(
-            node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=n["tier"],
-            instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"], stack=ctx["stack"],
-            guardrails=ctx["guardrails"], org=ctx["org"], params=n["params"] or {},
-            extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
-        )
-        try:
-            result = await harness.run(envelope, product_dir, emit)
-        except Exception as exc:
-            await emit("error", f"Harness error: {exc}")
-            self._fail_or_retry(run_id, key, f"Harness error: {exc}")
+            self._add_cost(run_id, key, result.cost_usd)
+            if self._stale(run_id, key):
+                await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")
+                return
+            summary = result.summary
+            if not result.ok:
+                problems = [f"The agent reported a failure: {result.summary[:1500]}"]
+            else:
+                problems = await verify_task(product_dir, n["owns"] or [], base_params, ctx["stack"], n["lane"],
+                                             simulated)
+            self._record_loops(run_id, key, loop_no)
+            if problems:
+                for p in problems[:5]:
+                    await emit("warn", f"Check failed: {p[:400]}")
+                continue
+            committed, stray = await self._commit_owned(run_id, product_dir, n["owns"] or [],
+                                                        f"feat({n['lane']}): {n['title']}"[:200])
+            if stray:
+                await emit("warn", f"Reverted {len(stray)} change(s) outside owned paths: {', '.join(stray[:5])}")
+            self._set_node(run_id, key, status="passed", finished_at=now(),
+                           summary=(f"Passed its checks on loop {loop_no}/{TASK_LOOPS}.\n" + summary)[:4000])
+            await emit("info", f"Done on loop {loop_no}/{TASK_LOOPS}{' (committed)' if committed else ''}: {n['title']}")
             return
-        self._add_cost(run_id, key, result.cost_usd)
-        if self._stale(run_id, key):
-            await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")
-            return
-        if not result.ok:
-            await emit("error", f"Task failed: {result.summary[:300]}")
-            self._fail_or_retry(run_id, key, result.summary)
-            return
-        committed = await workspace.commit_paths(product_dir, n["owns"] or [], f"feat({n['lane']}): {n['title']}"[:200])
-        self._set_node(run_id, key, status="passed", summary=result.summary, finished_at=now())
-        await emit("info", f"Done{' (committed)' if committed else ''}: {n['title']}")
+        detail = "\n".join(f"- {p[:600]}" for p in problems)
+        self._set_node(run_id, key, status="failed", finished_at=now(), attempts=999,
+                       summary=f"Still failing after {TASK_LOOPS} task loops:\n{detail}")
+        await emit("error", f"Task loop exhausted after {TASK_LOOPS} attempts; the run stops here")
+
+    async def _commit_owned(self, run_id: int, product_dir: Path, owns: list[str], message: str) -> tuple[bool, list[str]]:
+        """Revert changes no running task owns, then commit this task's owned paths."""
+        async with workspace._commit_lock:
+            changed = await asyncio.to_thread(uncommitted, product_dir)
+            allowed = [o for node in self._nodes(run_id) if node.status == "running" for o in (node.owns or [])]
+            stray = out_of_scope(changed, allowed + owns)
+            if stray:
+                await asyncio.to_thread(revert_paths, product_dir, stray)
+            committed = await asyncio.to_thread(workspace._commit_sync, product_dir, owns, message)
+        return committed, stray
+
+    @staticmethod
+    def _record_loops(run_id: int, key: str, loop_no: int) -> None:
+        with session_scope() as s:
+            node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
+            if node is not None:
+                node.params = {**(node.params or {}), "task_loops_used": loop_no}
 
     def _stale(self, run_id: int, key: str) -> bool:
         """True when a fix loop reset this node while it was running; its result must be discarded."""

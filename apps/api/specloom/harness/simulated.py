@@ -24,6 +24,10 @@ def _concrete_path(glob: str, task: TaskEnvelope) -> str | None:
         return None
     if base.startswith("docs/spec/adr"):
         return f"{base}/0001-architecture-style.md"
+    if base.endswith("reviews"):
+        return f"{base}/review.md"
+    if base.startswith("tests/perf"):
+        return f"{base}/README.md"
     if base.startswith("tests"):
         return f"{base}/test_{task.node_key.replace('.', '_')}.md"
     if base in ("infra", ".github"):
@@ -58,10 +62,14 @@ def _content(path: str, task: TaskEnvelope) -> str:
             "  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n"
         )
     feature_lines = "\n".join(f"- F{i:02d} {f}" for i, f in enumerate(features, start=1))
+    headings = (task.params.get("sections") or {}).get(path, [])
+    section_text = "".join(f"\n{h}\nSimulated content.\n" for h in headings)
+    if "/reviews/" in path:
+        section_text += "\nNo blocking findings (simulated).\n\nVerdict: APPROVED\n"
     return (
         f"# {task.title}\n\n{BANNER}\n"
         f"**Product:** {product.get('name')}  \n**Role:** {task.role}  \n**Task:** `{task.node_key}`\n\n"
-        f"## Scope\n{feature_lines}\n\n## What a real harness would deliver\n{task.instructions}\n"
+        f"## Scope\n{feature_lines}\n{section_text}\n## What a real harness would deliver\n{task.instructions}\n"
     )
 
 
