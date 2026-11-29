@@ -67,7 +67,8 @@ def _add_missing_columns(engine) -> None:
 def session_scope() -> Iterator[Session]:
     if _SessionLocal is None:
         init_engine()
-    assert _SessionLocal is not None
+    if _SessionLocal is None:  # explicit: asserts vanish under python -O
+        raise RuntimeError("internal invariant failed: _SessionLocal is not None")
     session = _SessionLocal()
     try:
         yield session

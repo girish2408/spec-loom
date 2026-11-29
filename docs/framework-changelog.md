@@ -1,0 +1,16 @@
+# Framework changelog
+
+Changes to SpecLoom's packs (guardrails, playbooks, templates, standards, tool pins) and why. Every entry comes from a
+framework proposal (Framework health page, `GET /evolution/changes.md`) or the weekly framework-health issue, and was
+merged only after the benchmark showed no regression. See docs/specs/evolution.md.
+
+## 2026-11-29 — guardrails 1.1.0
+- Standards updated to OWASP Top 10:2025, CWE Top 25 (2025), OWASP ASVS 5.0.0; added OWASP API Top 10 (2023),
+  OWASP LLM Top 10 (2025), NIST SSDF, SLSA v1, PCI DSS 4.0.1 (packs/standards.yaml).
+- Code-analysis toolchain added to both guardrail packs: Semgrep, Bandit, OSV-Scanner, Trivy, gitleaks, Checkov,
+  hadolint, CycloneDX SBOM with a licence deny list, OWASP ZAP baseline (new `g.dast.<env>` gate), Schemathesis.
+  enterprise-azure uses stricter thresholds.
+- T11 now writes the product's own `.github/workflows/security.yml` and `.github/dependabot.yml`; T17 scans every
+  image with Trivy and stores its SBOM; T15 reviews findings below the gate threshold; T06 maps mitigations to ASVS
+  5.0.0 and Top 10:2025.
+- Packs carry `reviewed:` and `review_every_days:`; the framework health check flags them when overdue.

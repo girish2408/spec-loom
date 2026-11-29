@@ -414,7 +414,8 @@ def _product_path(run_id: int) -> Path:
         if run is None:
             raise HTTPException(404, "Run not found")
         project = s.get(Project, run.project_id)
-        assert project is not None
+        if project is None:  # explicit: asserts vanish under python -O
+            raise RuntimeError("internal invariant failed: project is not None")
         return Path(project.workspace_path)
 
 
@@ -598,6 +599,49 @@ def edit_lesson(lesson_id: int, body: LessonPatch, who: Principal = Depends(arch
         raise HTTPException(404, "Lesson not found") from exc
     audit.record(who.subject, f"lesson.{body.status or 'edit'}", lesson["ref"], {"title": lesson["title"]})
     return lesson
+
+
+# ---------------------------------------------------------------- framework evolution (evolution.md)
+
+
+class ProposalDecision(BaseModel):
+    status: Literal["open", "accepted", "rejected", "done"]
+    note: str | None = Field(default=None, max_length=2000)
+
+
+@app.get("/evolution")
+def framework_health(who: Principal = Depends(viewer)) -> dict:
+    from . import evolution
+
+    return evolution.health(who.tenant)
+
+
+@app.post("/evolution/scan")
+def framework_scan(who: Principal = Depends(architect)) -> dict:
+    from . import evolution
+
+    result = evolution.scan(who.tenant)
+    audit.record(who.subject, "evolution.scan", who.tenant, result)
+    return result
+
+
+@app.post("/evolution/proposals/{proposal_id}")
+def decide_proposal(proposal_id: int, body: ProposalDecision, who: Principal = Depends(architect)) -> dict:
+    from . import evolution
+
+    try:
+        proposal = evolution.decide(proposal_id, who.tenant, body.status, who.subject, body.note)
+    except KeyError as exc:
+        raise HTTPException(404, "Proposal not found") from exc
+    audit.record(who.subject, f"evolution.{body.status}", f"proposal:{proposal_id}", {"title": proposal["title"]})
+    return proposal
+
+
+@app.get("/evolution/changes.md", response_class=PlainTextResponse)
+def framework_changes(who: Principal = Depends(viewer)) -> str:
+    from . import evolution
+
+    return evolution.changes_markdown(who.tenant)
 
 
 # ---------------------------------------------------------------- tenants (tenancy.py)

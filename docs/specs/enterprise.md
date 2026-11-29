@@ -137,3 +137,34 @@ tenants and can see all of them.
 Sealed-box encryption (X25519 + HKDF-SHA256 + AES-256-GCM, tenant and key name as associated data). The worker derives
 its key pair from `SPECLOOM_SECRET_KEY` and publishes only the public key; the API encrypts with it and cannot decrypt.
 Only names SpecLoom scopes (model, cloud deploy, Expo) can be stored.
+
+### 9.5 Code analysis — the same tools large tech companies and banks run (`analysis.py`)
+The guardrail pack's `security.toolchain` decides which analysers run and what fails the gate. Open-source tools
+cover every category banks and large tech companies require; commercial ones plug in as `custom` entries.
+
+| Category | Default tools | Commercial equivalents (plug in as `custom`) | Where it runs |
+|---|---|---|---|
+| SAST | Semgrep (OWASP Top 10, CWE Top 25, language rule sets), Bandit | Checkmarx, Fortify, Veracode, SonarQube, CodeQL | security gate |
+| SCA | OSV-Scanner, Trivy filesystem | Snyk, Black Duck, Mend, Sonatype | security gate |
+| Secrets | gitleaks (files + history) | GitGuardian, GitHub secret scanning | security gate |
+| IaC / containers | Checkov, hadolint, Trivy misconfig; Trivy image in T17 | Prisma Cloud, Wiz | infra policy + security gates, deploy |
+| Supply chain | CycloneDX SBOM (syft), licence deny list | Black Duck, FOSSA | security gate, deploy (per image) |
+| DAST | OWASP ZAP baseline | Burp Suite Enterprise, Invicti | `g.dast.<env>` after the contract check |
+| API | Schemathesis against the frozen contract | 42Crunch | `g.contract.<env>` |
+
+Rules:
+- Tools run inside the sandbox with only the env names their entry lists (`env:` — a commercial tool's key).
+- SARIF/JSON reports go to the product's `docs/security/`, with `code-analysis.md` as the human summary. Findings below
+  the threshold are listed there and read by the review task (T15).
+- A configured tool that is missing fails closed. Simulated runs skip the tools and say so.
+- `fail_on` per tool: `any`, `critical`, `high`, `medium`/`warning`, `error`. Trivy and CodeQL numeric
+  `security-severity` maps by CVSS bands (≥9 critical, ≥7 high, ≥4 medium).
+- The product keeps being scanned after hand-over: T11 writes `.github/workflows/security.yml` and
+  `.github/dependabot.yml` from templates.
+- Standards each pack maps to are listed in the pack (`standards:`) and in `packs/standards.yaml`.
+
+SpecLoom's own repository runs the same categories in `.github/workflows/security.yml`: CodeQL, Semgrep, Bandit,
+pip-audit, npm audit, gitleaks, Trivy (filesystem and release image), OSV-Scanner, hadolint and OpenSSF Scorecard. The
+release workflow attaches a CycloneDX SBOM.
+
+### 9.6 Keeping the framework current — see `evolution.md`.

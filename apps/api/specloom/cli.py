@@ -6,6 +6,7 @@
     specloom doctor    check Docker, git, sandbox image, model keys and ports
     specloom signin    print the sign-in link again
     specloom sandbox build   (re)build the locked-down sandbox image the agents run in
+    specloom scan [folder]   run the guardrail pack's code analysis (SAST, SCA, secrets, IaC, SBOM) on a folder
 """
 
 from __future__ import annotations
@@ -140,7 +141,7 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
 
 def signin_url(host: str, port: int, home: Path) -> str:
     token = read_config(home).get("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "")
-    shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
+    shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104  # nosec B104 - comparison, not a bind
     return f"http://{shown}:{port}/signin#token={token}" if token else f"http://{shown}:{port}/"
 
 
@@ -166,7 +167,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     if not args.no_browser:
         try:
             webbrowser.open(url)
-        except Exception:  # noqa: BLE001,S110 - no browser on this machine is fine
+        except Exception:  # noqa: BLE001,S110  # nosec B110 - no browser on this machine is fine
             pass
     import uvicorn
 
@@ -219,6 +220,39 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if all(ok for name, ok, _ in checks if name not in (f"Port {args.port} free", "A model key")) else 1
 
 
+def cmd_scan(args: argparse.Namespace) -> int:
+    """The security gate's toolchain on any folder, with the tools installed on this machine (or in the sandbox)."""
+    import asyncio
+
+    from . import analysis
+    from .packs import get_guardrails
+
+    folder = Path(args.folder).resolve()
+    pack = get_guardrails(args.pack)
+    toolchain = (pack.get("security") or {}).get("toolchain") or {}
+    if args.only:
+        toolchain = analysis.select_tools(toolchain, set(args.only))
+
+    async def sh(cmd: str, cwd: Path, timeout: int = 1800, env_names: list[str] | None = None,
+                 label: str = "") -> tuple[int, str]:
+        proc = await asyncio.create_subprocess_shell(  # nosec B604 - commands come from the guardrail pack
+            cmd, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+        return proc.returncode or 0, out.decode(errors="replace")
+
+    async def emit(level: str, message: str) -> None:
+        print(message, file=sys.stderr)
+
+    results = asyncio.run(analysis.run_static(folder, toolchain, sh, emit, docker_sandbox=False, simulated=False))
+    report = folder / analysis.SEC_DIR / "code-analysis.md"
+    report.write_text(analysis.report_markdown(results, list((pack.get("security") or {}).get("standards", []))),
+                      encoding="utf-8")
+    ok, summary = analysis.summarise(results)
+    print(summary)
+    print(f"Report: {report}")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="specloom", description="SpecLoom — spec-driven autonomous SDLC")
     parser.add_argument("--version", action="version", version=f"specloom {__version__}")
@@ -253,6 +287,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["build"])
     p.add_argument("--with-cli", action="append", choices=["azure", "aws", "gcloud"], help="add a cloud CLI")
     p.set_defaults(func=cmd_sandbox_build)
+
+    p = sub.add_parser("scan", help="run the pack's code analysis on a folder")
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("--pack", default="default-secure", help="guardrail pack whose toolchain and thresholds to use")
+    p.add_argument("--only", action="append", help="run only these tools (repeatable), e.g. --only osv-scanner")
+    p.set_defaults(func=cmd_scan)
 
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):

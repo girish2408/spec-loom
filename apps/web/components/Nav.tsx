@@ -12,6 +12,7 @@ const LINKS = [
   { href: "/projects", label: "Projects & runs", icon: "▦" },
   { section: "Govern" },
   { href: "/governance", label: "Ledger & lessons", icon: "📒" },
+  { href: "/evolution", label: "Framework health", icon: "🌱" },
   { href: "/org", label: "Org Profile", icon: "🏛" },
   { href: "/settings", label: "Settings", icon: "⚙" },
 ] as const;

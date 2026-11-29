@@ -118,7 +118,7 @@ class SimulatedHarness:
 
     async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult:
         await emit("info", f"{task.role} started: {task.title}")
-        await asyncio.sleep(random.uniform(0.6, 1.8) * _SPEED)  # noqa: S311 - demo pacing only
+        await asyncio.sleep(random.uniform(0.6, 1.8) * _SPEED)  # noqa: S311  # nosec B311 - demo pacing only
         written: list[str] = []
         for glob in task.owns:
             rel = _concrete_path(glob, task)
@@ -134,5 +134,5 @@ class SimulatedHarness:
                 target.write_text(_content(rel, task), encoding="utf-8")
             written.append(rel)
             await emit("info", f"wrote {rel}")
-        await asyncio.sleep(random.uniform(0.3, 0.9) * _SPEED)  # noqa: S311
+        await asyncio.sleep(random.uniform(0.3, 0.9) * _SPEED)  # noqa: S311  # nosec B311
         return TaskResult(ok=True, summary=f"Simulated output for {task.title}", files_changed=written)

@@ -163,7 +163,8 @@ class Sandbox:
         args = [
             "docker", "run", "--rm", "--name", name, "--init",
             "--user", "10001:10001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g", "--tmpfs", "/home/sandbox:rw,exec,size=2g",
+            "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g",  # nosec B108 - private tmpfs inside the container
+            "--tmpfs", "/home/sandbox:rw,exec,size=2g",
             "--pids-limit", "1024", "--memory", self.memory, "--cpus", self.cpus,
             "--network", network or self.network,
             "-e", "HOME=/home/sandbox", "-w", "/work",
@@ -216,7 +217,7 @@ class Sandbox:
         else:
             name = None
             full = command
-            proc_env = {**base, **secret_env, "HOME": os.environ.get("SPECLOOM_SANDBOX_HOME", os.environ.get("HOME", "/tmp"))}
+            proc_env = {**base, **secret_env, "HOME": os.environ.get("SPECLOOM_SANDBOX_HOME", os.environ.get("HOME", "/tmp"))}  # nosec B108
             if docker is not None:  # local mode: the deploy step uses this machine's Docker directly
                 proc_env.update({k: v for k, v in os.environ.items() if k.startswith("DOCKER_")})
             cwd = str(workdir)
@@ -226,7 +227,8 @@ class Sandbox:
         lines: list[str] = []
 
         async def pump() -> None:
-            assert proc.stdout is not None
+            if proc.stdout is None:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: proc.stdout is not None")
             async for raw in proc.stdout:
                 line = raw.decode("utf-8", errors="replace").rstrip()
                 lines.append(line)

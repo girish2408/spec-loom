@@ -129,27 +129,88 @@ def _scan(root: Path, rules: list[dict], exclude: list[str]) -> list[str]:
 
 
 async def _security_scan(ctx: GateContext, emit: Emit) -> GateResult:
+    """Built-in policy rules + Trojan Source + the pack's code-analysis toolchain (analysis.py)."""
+    from .. import analysis, injection
+    from ..sandbox import get_sandbox
+
     rules = ctx.guardrails.get("policy_rules", [])
     findings = await asyncio.to_thread(_scan, ctx.product_dir, rules, ctx.guardrails.get("policy_exclude", []))
     findings += [f"tracked-secret-or-state: {f} must never be committed" for f in
                  await asyncio.to_thread(workspace.tracked_forbidden, ctx.product_dir)]
-    from .. import injection  # Trojan Source: invisible characters that make code read differently than it runs
-
     findings += [f"hidden-unicode: {f.render()}" for f in
                  await asyncio.to_thread(injection.scan, ctx.product_dir, True)]
-    if shutil.which("gitleaks"):
-        code, out = await _sh("gitleaks detect --no-banner --redact -s .", ctx.product_dir)
-        if code not in (0,):
-            findings.append("gitleaks: secrets detected")
-    else:
-        await emit("warn", "gitleaks not installed; built-in policy rules only")
     for finding in findings[:20]:
         await emit("error", finding)
+
+    security = ctx.guardrails.get("security", {})
+    toolchain = security.get("toolchain") or {}
+
+    async def sh(cmd: str, cwd: Path, timeout: int = 1800, env_names: list[str] | None = None,
+                 label: str = "gate") -> tuple[int, str]:
+        return await _sh(cmd, cwd, timeout=timeout, env_names=env_names, label=label, tenant=ctx.tenant)
+
+    results = await analysis.run_static(ctx.product_dir, toolchain, sh, emit,
+                                        docker_sandbox=get_sandbox().mode == "docker", simulated=ctx.simulated)
+    report = ctx.product_dir / analysis.SEC_DIR / "code-analysis.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(analysis.report_markdown(results, list(security.get("standards", []))), encoding="utf-8")
+    await _commit_reports(ctx.product_dir, [f"{analysis.SEC_DIR}/**"], "security: code analysis report")
+    ok, summary = analysis.summarise(results)
     if findings:
         detail = "\n".join(f"- {f}" for f in findings[:30])
-        return GateResult(False, f"{len(findings)} policy finding(s) (rule: file):\n{detail}")
-    await emit("info", f"{len(rules)} policy rule(s) checked, no findings")
-    return GateResult(True, "No security or policy findings")
+        return GateResult(False, f"{len(findings)} policy finding(s) (rule: file):\n{detail}"
+                                 + ("" if ok else "\n\n" + summary))
+    if not ok:
+        return GateResult(False, summary)
+    await emit("info", f"{len(rules)} policy rule(s) checked; {summary}")
+    return GateResult(True, f"No policy findings. {summary}. Report: {analysis.SEC_DIR}/code-analysis.md")
+
+
+async def _commit_reports(product: Path, paths: list[str], message: str) -> None:
+    """Reports are evidence: commit them when the product is a repository (it always is in a real run)."""
+    if (product / ".git").exists():
+        await workspace.commit_paths(product, paths, message)
+
+
+async def _dast(ctx: GateContext, emit: Emit) -> GateResult:
+    """OWASP ZAP baseline scan against the live environment (passive + spider); fails on the pack's threshold."""
+    from .. import analysis
+    from ..sandbox import Sandbox, _docker, get_sandbox
+
+    env = ctx.params.get("environment", "staging")
+    cfg = ((ctx.guardrails.get("security", {}).get("toolchain") or {}).get("dast") or {}).get("zap-baseline")
+    if cfg is None:
+        return GateResult(True, "DAST not configured in the guardrail pack")
+    outputs = read_outputs(ctx.product_dir, env) or {}
+    url = outputs.get("web_url") or outputs.get("api_url")
+    if ctx.simulated:
+        await emit("warn", f"Simulated run: ZAP baseline against {url or 'the live URL'} skipped")
+        return GateResult(True, "DAST skipped (simulated run)")
+    if not url:
+        return GateResult(False, f"No web_url or api_url in deploy/{env}/outputs.json to scan")
+    if get_sandbox().mode != "docker" and not shutil.which("docker"):
+        return GateResult(False, "DAST needs Docker to run OWASP ZAP (fails closed)")
+    work = ctx.product_dir / analysis.SEC_DIR
+    work.mkdir(parents=True, exist_ok=True)
+    work.chmod(0o777)  # noqa: S103 - ZAP writes its report as its own user  # nosec B103
+    target = _reachable_in_sandbox(url) if get_sandbox().mode == "docker" else url
+    image = os.environ.get("SPECLOOM_ZAP_IMAGE", "ghcr.io/zaproxy/zaproxy:stable")
+    await emit("info", f"$ zap-baseline {target}")
+    code, out = await _docker("run", "--rm", "--add-host", "host.docker.internal:host-gateway",
+                              "-v", f"{Sandbox.host_path(work)}:/zap/wrk:rw", image, "zap-baseline.py", "-t", target,
+                              "-J", "zap.json", "-m", "3", "-I", timeout=1800)
+    findings = analysis.parse_zap(work / "zap.json")
+    if code not in (0, 1, 2) and not findings:
+        return GateResult(False, f"ZAP did not run (exit {code}): {out[-400:]}")
+    blockers = analysis.blocking(findings, str(cfg.get("fail_on", "high")))
+    result = analysis.ToolResult("zap-baseline", "dast", "failed" if blockers else "passed", findings, blockers,
+                                 output=f"{analysis.SEC_DIR}/zap.json")
+    (work / f"dast-{env}.md").write_text(analysis.report_markdown([result], [], f"Dynamic scan · {env}"), "utf-8")
+    await _commit_reports(ctx.product_dir, [f"{analysis.SEC_DIR}/**"], f"security: DAST report ({env})")
+    if blockers:
+        return GateResult(False, f"ZAP found {len(blockers)} alert(s) at or above "
+                                 f"{cfg.get('fail_on', 'high')} on {url}:\n" + "\n".join(f"- {b.render()}" for b in blockers[:20]))
+    return GateResult(True, f"ZAP baseline: no alerts at or above {cfg.get('fail_on', 'high')} ({len(findings)} lower)")
 
 
 async def _source_scan(ctx: GateContext, emit: Emit) -> GateResult:
@@ -656,4 +717,5 @@ _GATES = {
     "requirements_baseline": _requirements_baseline,
     "baseline_intact": _baseline_intact,
     "portability": _portability,
+    "dast": _dast,
 }

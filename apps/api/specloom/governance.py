@@ -312,8 +312,9 @@ def raise_lesson(run_id: int, source: str, origin: str, origin_title: str, playb
         if not info or not pbs or not text.strip():
             return None
         org = _org(info["org_profile"])
-        signature = hashlib.sha1(  # noqa: S324 - identity, not security
-            f"{info['org_profile']}|{source}|{origin}|{','.join(pbs)}|{_normalise(text)}".encode()).hexdigest()
+        signature = hashlib.sha1(  # identity, not security
+            f"{info['org_profile']}|{source}|{origin}|{','.join(pbs)}|{_normalise(text)}".encode(),
+            usedforsecurity=False).hexdigest()
         clean = text.strip()[:900]
         if source == "review":
             guidance = f"At “{origin_title}” a reviewer asked: “{clean}”. Build this in from the start."
@@ -424,7 +425,8 @@ def update_lesson(lesson_id: int, actor: str, status: str | None = None, title: 
 
 def create_manual(org_profile: str, title: str, guidance: str, playbooks: list[str], actor: str,
                   scope: dict[str, str] | None = None, tenant: str = "default") -> dict[str, Any]:
-    signature = hashlib.sha1(f"manual|{org_profile}|{title}|{now().isoformat()}".encode()).hexdigest()  # noqa: S324
+    signature = hashlib.sha1(f"manual|{org_profile}|{title}|{now().isoformat()}".encode(),
+                             usedforsecurity=False).hexdigest()
     with session_scope() as s:
         lesson = Lesson(org_profile=org_profile, tenant=tenant, signature=signature, source="manual", title=title[:300],
                         guidance=guidance[:4000], playbooks=sorted(set(playbooks)), scope=scope or {},

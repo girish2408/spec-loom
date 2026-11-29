@@ -187,6 +187,8 @@ async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
     if resumed:
         log.info("resumed runs %s", resumed)
     last_status = 0.0
+    evolve_every = float(os.environ.get("SPECLOOM_EVOLUTION_HOURS", "24")) * 3600
+    last_evolve = asyncio.get_running_loop().time() - evolve_every + 120  # first scan two minutes after start
     while not stop.is_set():
         now_s = asyncio.get_running_loop().time()
         if now_s - last_status > 10:
@@ -195,6 +197,11 @@ async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
             if adopted:
                 log.info("adopted runs %s from stopped workers", adopted)
             last_status = now_s
+        if evolve_every > 0 and now_s - last_evolve > evolve_every:
+            last_evolve = now_s
+            from . import evolution  # framework proposals from lessons, gates and review dates (evolution.md)
+
+            asyncio.get_running_loop().run_in_executor(None, evolution.scan_all)
         for command_id, run_id, action in await asyncio.to_thread(_claim):
             try:
                 _dispatch(run_id, action)

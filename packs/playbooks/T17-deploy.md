@@ -9,6 +9,7 @@ done_when:
   - The resources listed in outputs.json exist in the cloud (the infra-verify gate checks this).
   - The URLs answer within the time the live-health gate allows; `/health` returns 200.
   - README.md says how to redeploy, roll back and destroy this environment.
+  - Every image shipped was scanned with Trivy (no unfixed high or critical) and has an SBOM in deploy/{{environment}}/.
 ---
 
 ## Purpose
@@ -20,7 +21,9 @@ resources exist, the URLs respond, and (in the first environment) the live API m
 - infra-plan.md and the infra code from T11.
 
 ## Steps
-1. Build the images and tag them with the release (git tag or commit).
+1. Build the images and tag them with the release (git tag or commit). Scan each image before it ships:
+   `trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 <image>` and fix what it finds (base image
+   update, package upgrade). Save `syft <image> -o cyclonedx-json` as deploy/{{environment}}/sbom-<service>.cdx.json.
 2. Run the infra code for this environment only (`tofu init` with the remote state, then plan and apply), unless the
    infra team provisioned the resources from a request file — then deploy the application only.
 3. Run database migrations as a separate, repeatable step before switching traffic.

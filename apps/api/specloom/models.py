@@ -253,3 +253,26 @@ class Tenant(Base):
     email_domains: Mapped[list] = mapped_column(JSON, default=list)  # SSO: who belongs to this tenant
     created_by: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FrameworkProposal(Base):
+    """A suggested change to SpecLoom's packs, from freshness checks or run evidence (docs/specs/evolution.md)."""
+
+    __tablename__ = "framework_proposals"
+    __table_args__ = (UniqueConstraint("tenant", "signature", name="uq_proposal_signature"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    signature: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(30))  # promote_lesson | absorb_lesson | hot_gate | cr_churn | stale_*
+    title: Mapped[str] = mapped_column(String(300))
+    rationale: Mapped[str] = mapped_column(Text)
+    change: Mapped[str] = mapped_column(Text)  # what to change, ready for a pull request
+    targets: Mapped[list] = mapped_column(JSON, default=list)  # pack / playbook paths
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    weight: Mapped[float] = mapped_column(Float, default=0.0)  # evidence strength; a rejected one reopens at 2x
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | accepted | rejected | done
+    decided_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

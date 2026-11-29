@@ -107,7 +107,8 @@ def _create_project(intake: Intake, actor: str, tenant: str) -> dict[str, Any]:
             product_dir = workspace.unique_dir(slug)
             workspace.init_product(product_dir, intake.name, intake.description)
         elif intake.door == "change":
-            assert intake.target_product
+            if not intake.target_product:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: intake.target_product")
             product_dir = workspace.resolve_target(intake.target_product)
             intake = _cloud_rules_for_change(product_dir, intake)
             cr_ref = _claim_cr(product_dir, intake)
@@ -294,7 +295,8 @@ def create_ops_run(run_id: int, op: str, environment: str, tag: str | None, acto
         if source is None:
             raise ServiceError("Run not found")
         project = s.get(Project, source.project_id)
-        assert project is not None
+        if project is None:  # explicit: asserts vanish under python -O
+            raise RuntimeError("internal invariant failed: project is not None")
         intake = dict(project.intake or {})
         harness_id, budget = source.harness, source.budget_usd
     cloud = packs.get_cloud(intake.get("deploy_target", "local"))
