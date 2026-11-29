@@ -25,6 +25,9 @@ class TaskEnvelope:
     org: dict[str, Any]
     params: dict[str, Any] = field(default_factory=dict)
     extra_dirs: list[Path] = field(default_factory=list)
+    # Deploy steps only (enterprise.md §1, injection defence): cloud credential names, and Docker for local targets
+    credentials: list[str] = field(default_factory=list)
+    docker_access: bool = False
 
 
 @dataclass

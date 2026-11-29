@@ -45,4 +45,58 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q
+      - run: docker compose -f docker-compose.yml -f docker-compose.host-socket.yml config -q
       - run: docker build -t specloom-sandbox:ci apps/sandbox
+      - name: Release image (portal + API + worker) starts and serves the portal
+        run: |
+          docker build -t spec-loom:ci .
+          docker run -d --name sl -p 8000:8000 -e SPECLOOM_AUTH=none spec-loom:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8000/health && break; sleep 2; done
+          curl -fsS localhost:8000/ | grep -q "<html"
+          curl -fsS localhost:8000/api/meta | grep -q harnesses
+          docker logs sl | tail -20
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Build the pip package (portal, packs and sandbox bundled)
+        run: pip install build && scripts/build_python_package.sh
+      - name: Clean-machine smoke test — install, init, start, deliver a demo project
+        run: |
+          python -m venv /tmp/v && /tmp/v/bin/pip install -q apps/api/dist/*.whl
+          export HOME=/tmp/home SPECLOOM_SIM_FAST=1 && mkdir -p $HOME && cd /tmp
+          git config --global user.name ci && git config --global user.email ci@localhost
+          /tmp/v/bin/specloom init --no-sandbox
+          (/tmp/v/bin/specloom start --no-browser --port 8123 > /tmp/sl.log 2>&1 &)
+          for i in $(seq 1 30); do curl -fsS localhost:8123/health && break; sleep 2; done
+          TOKEN=$(grep BOOTSTRAP $HOME/.specloom/config.env | cut -d= -f2)
+          curl -fsS localhost:8123/ | grep -q "<html"
+          RID=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"door":"new","name":"Smoke Test","description":"A small product to prove the install works","platforms":["web"],"features":["Book slot"],"harness":"simulated","autonomy":"L3"}' \
+            localhost:8123/api/projects | python -c "import sys,json; print(json.load(sys.stdin)['run_id'])")
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"action":"start"}' localhost:8123/api/runs/$RID/actions
+          for i in $(seq 1 60); do S=$(curl -fsS -H "Authorization: Bearer $TOKEN" localhost:8123/api/runs/$RID | python -c "import sys,json; print(json.load(sys.stdin)['run']['status'])"); [ "$S" = passed ] && break; [ "$S" = failed ] && break; sleep 3; done
+          echo "run status: $S"; test "$S" = passed
+          ls $HOME/SpecLoomProjects/smoke-test/docs/governance/ledger.md
+      - uses: actions/upload-artifact@v4
+        with: { name: wheel, path: apps/api/dist }
+
+  npm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/spec-loom
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm test
+      - run: npm pack --dry-run

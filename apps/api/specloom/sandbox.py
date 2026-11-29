@@ -68,12 +68,51 @@ class Mount:
 
 
 @dataclass
+class DockerAccess:
+    """What a deploy step to 'This computer' needs to drive Docker — and nothing else ever gets."""
+
+    env_names: list[str] = field(default_factory=list)
+    env_values: dict[str, str] = field(default_factory=dict)
+    mounts: list[Mount] = field(default_factory=list)
+    groups: list[str] = field(default_factory=list)
+    network: str | None = None
+
+
+def docker_access() -> DockerAccess:
+    """Deploy engine for the local target (enterprise.md §1).
+
+    - `engine` (docker compose): the isolated sandbox engine; the step gets its TLS client certs and address.
+    - `host` (pip install on your own machine): the machine's Docker socket, for that one step only.
+    """
+    mode = os.environ.get("SPECLOOM_DEPLOY_DOCKER", "engine" if os.environ.get("DOCKER_HOST", "").startswith("tcp")
+                          else "host")
+    if mode == "engine":
+        cert = os.environ.get("DOCKER_CERT_PATH")
+        # The step shares the engine's network: the engine is localhost (a name in its TLS certificate) and the
+        # product's published ports answer on localhost too, exactly like on a developer's machine.
+        return DockerAccess(
+            env_names=["DOCKER_TLS_VERIFY"],
+            env_values={"DOCKER_HOST": "tcp://localhost:2376", "DOCKER_CERT_PATH": "/certs/client"},
+            mounts=[Mount(Path(cert), "/certs/client")] if cert else [], network="host")
+    sock = Path(os.environ.get("SPECLOOM_DOCKER_SOCKET", "/var/run/docker.sock"))
+    if not sock.exists():
+        return DockerAccess()
+    try:
+        gid = str(sock.stat().st_gid)
+    except OSError:
+        gid = "0"
+    return DockerAccess(mounts=[Mount(sock, "/var/run/docker.sock", read_only=False)], groups=[gid])
+
+
+@dataclass
 class Sandbox:
     mode: str = field(default_factory=lambda: os.environ.get("SPECLOOM_SANDBOX", "local"))
     image: str = field(default_factory=lambda: os.environ.get("SPECLOOM_SANDBOX_IMAGE", "specloom-sandbox:latest"))
     network: str = field(default_factory=lambda: os.environ.get("SPECLOOM_SANDBOX_NETWORK", "bridge"))
     memory: str = field(default_factory=lambda: os.environ.get("SPECLOOM_SANDBOX_MEMORY", "4g"))
     cpus: str = field(default_factory=lambda: os.environ.get("SPECLOOM_SANDBOX_CPUS", "2"))
+    # e.g. runsc (gVisor) or kata: a user-space kernel between the agent and the engine
+    runtime: str = field(default_factory=lambda: os.environ.get("SPECLOOM_SANDBOX_RUNTIME", ""))
 
     @property
     def secure(self) -> bool:
@@ -105,20 +144,29 @@ class Sandbox:
     # ---------------------------------------------------------------- command line
 
     def docker_argv(self, argv: list[str], workdir: Path, env: dict[str, str], mounts: list[Mount],
-                    name: str) -> list[str]:
+                    name: str, groups: list[str] | None = None, network: str | None = None,
+                    plain_env: dict[str, str] | None = None) -> list[str]:
         args = [
             "docker", "run", "--rm", "--name", name, "--init",
             "--user", "10001:10001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g", "--tmpfs", "/home/sandbox:rw,exec,size=2g",
             "--pids-limit", "1024", "--memory", self.memory, "--cpus", self.cpus,
-            "--network", self.network, "--add-host", "host.docker.internal:host-gateway",
+            "--network", network or self.network,
             "-e", "HOME=/home/sandbox", "-w", "/work",
             "-v", f"{self.host_path(workdir)}:/work:rw",
         ]
+        if (network or self.network) != "host":  # docker refuses host mappings in host network mode
+            args += ["--add-host", "host.docker.internal:host-gateway"]
+        if self.runtime:
+            args += ["--runtime", self.runtime]
+        for gid in groups or []:
+            args += ["--group-add", gid]
         for m in mounts:
             args += ["-v", f"{self.host_path(m.host)}:{m.target}:{'ro' if m.read_only else 'rw'}"]
         for key in sorted(env):
             args += ["-e", key]  # value is taken from the docker client's environment, never put on argv
+        for key, value in sorted((plain_env or {}).items()):  # non-secret settings only (engine address, cert path)
+            args += ["-e", f"{key}={value}"]
         return args + [self.image, *argv]
 
     # ---------------------------------------------------------------- run
@@ -126,16 +174,26 @@ class Sandbox:
     async def run(
         self, argv: list[str] | str, workdir: Path, env_names: list[str] | None = None,
         mounts: list[Mount] | None = None, timeout: int = 1800, on_line: OnLine | None = None,
-        label: str = "task",
+        label: str = "task", docker: DockerAccess | None = None,
     ) -> tuple[int, str]:
         """Run a command (list, or a shell string) with only `env_names` exposed. Returns (exit code, output)."""
-        mounts = mounts or []
+        mounts = list(mounts or [])
         secret_env = scoped_env(env_names or [])
+        groups: list[str] = []
+        network = None
+        if docker is not None:  # only deploy steps to 'This computer'
+            secret_env.update(scoped_env(docker.env_names))
+            mounts += docker.mounts
+            groups = docker.groups
+            network = docker.network
+        if self.mode == "docker":
+            await ensure_image(self.image)
         command = ["sh", "-lc", argv] if isinstance(argv, str) else list(argv)
         base = {k: os.environ[k] for k in BASE_ENV if k in os.environ}
         if self.mode == "docker":
             name = f"specloom-{re.sub(r'[^a-z0-9-]', '-', label.lower())[:40]}-{uuid.uuid4().hex[:6]}"
-            full = self.docker_argv(command, workdir, secret_env, mounts, name)
+            full = self.docker_argv(command, workdir, secret_env, mounts, name, groups, network,
+                                    docker.env_values if docker else None)
             proc_env = {**base, **secret_env}
             for key in ("DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"):
                 if key in os.environ:
@@ -145,6 +203,8 @@ class Sandbox:
             name = None
             full = command
             proc_env = {**base, **secret_env, "HOME": os.environ.get("SPECLOOM_SANDBOX_HOME", os.environ.get("HOME", "/tmp"))}
+            if docker is not None:  # local mode: the deploy step uses this machine's Docker directly
+                proc_env.update({k: v for k, v in os.environ.items() if k.startswith("DOCKER_")})
             cwd = str(workdir)
         proc = await asyncio.create_subprocess_exec(
             *full, cwd=cwd, env=proc_env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -178,6 +238,62 @@ async def _docker_kill(name: str) -> None:
     proc = await asyncio.create_subprocess_exec("docker", "rm", "-f", name, stdout=asyncio.subprocess.DEVNULL,
                                                 stderr=asyncio.subprocess.DEVNULL)
     await proc.wait()
+
+
+_image_lock: asyncio.Lock | None = None
+_image_ready: set[str] = set()
+image_status: dict[str, str] = {}
+
+
+async def _docker(*args: str, timeout: int = 3600) -> tuple[int, str]:
+    env = {k: v for k, v in os.environ.items() if k in BASE_ENV or k.startswith("DOCKER_")}
+    proc = await asyncio.create_subprocess_exec("docker", *args, env=env, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.STDOUT)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except TimeoutError:
+        proc.kill()
+        return 124, "timed out"
+    return proc.returncode or 0, out.decode("utf-8", errors="replace")
+
+
+async def ensure_image(image: str) -> bool:
+    """Make sure the sandbox image exists in the engine: pull a published one, or build it from the bundled context.
+
+    The isolated engine starts empty, so the first task (or the worker at start-up) prepares it once.
+    """
+    global _image_lock
+    if image in _image_ready:
+        return True
+    if _image_lock is None:
+        _image_lock = asyncio.Lock()
+    async with _image_lock:
+        if image in _image_ready:
+            return True
+        code, _ = await _docker("image", "inspect", image, timeout=60)
+        if code != 0:
+            pull = os.environ.get("SPECLOOM_SANDBOX_IMAGE_PULL")  # e.g. ghcr.io/<owner>/spec-loom-sandbox:0.6.0
+            context = os.environ.get("SPECLOOM_SANDBOX_CONTEXT")
+            if pull:
+                image_status[image] = f"pulling {pull}"
+                code, out = await _docker("pull", pull)
+                if code == 0:
+                    code, out = await _docker("tag", pull, image, timeout=60)
+            elif context and Path(context, "Dockerfile").is_file():
+                image_status[image] = "building (first start only, a few minutes)"
+                args = ["build", "-t", image]
+                for flag in ("INSTALL_AZURE_CLI", "INSTALL_AWS_CLI", "INSTALL_GCLOUD"):
+                    if os.environ.get(flag, "").lower() == "true":
+                        args += ["--build-arg", f"{flag}=true"]
+                code, out = await _docker(*args, context)
+            else:
+                out = "no SPECLOOM_SANDBOX_IMAGE_PULL or SPECLOOM_SANDBOX_CONTEXT to prepare it from"
+            if code != 0:
+                image_status[image] = f"failed: {out[-400:]}"
+                return False
+        _image_ready.add(image)
+        image_status[image] = "ready"
+        return True
 
 
 def get_sandbox() -> Sandbox:

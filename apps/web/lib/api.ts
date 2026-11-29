@@ -9,7 +9,7 @@ export type Meta = {
   auth_mode: "none" | "token" | "proxy";
   embedded_worker: boolean;
   worker_online: boolean;
-  sandbox: { mode: string; secure: boolean; image?: string };
+  sandbox: { mode: string; secure: boolean; image?: string; engine?: string; runtime?: string; image_status?: string };
   webhook: boolean;
   harnesses: Harness[];
   clouds: CloudReady[];

@@ -14,6 +14,12 @@ from .base import Emit, TaskEnvelope, TaskResult, render_prompt
 TIMEOUT_S = int(os.environ.get("SPECLOOM_TASK_TIMEOUT_S", "2400"))
 
 
+def _docker(task: TaskEnvelope):
+    from ..sandbox import docker_access
+
+    return docker_access() if task.docker_access else None
+
+
 def _mounts(task: TaskEnvelope) -> list[Mount]:
     return [Mount(host=Path(p), target=f"/source{i}" if i else "/source") for i, p in enumerate(task.extra_dirs)]
 
@@ -77,7 +83,7 @@ class ClaudeCodeHarness:
                 state["result"] = str(msg.get("result") or "")
                 state["is_error"] = bool(msg.get("is_error"))
 
-        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id), mounts=mounts,
+        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id) + task.credentials, mounts=mounts, docker=_docker(task),
                                       timeout=TIMEOUT_S, on_line=on_line, label=task.node_key)
         ok = code == 0 and not state["is_error"]
         summary = state["result"] or (out[-1500:] if not ok else f"exit code {code}")
@@ -137,7 +143,7 @@ class CodexHarness:
                 state["text"] = text
                 await emit("info", str(text)[:600])
 
-        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id), mounts=mounts,
+        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id) + task.credentials, mounts=mounts, docker=_docker(task),
                                       timeout=TIMEOUT_S, on_line=on_line, label=task.node_key)
         cost = 0.0
         if state["tokens"]:

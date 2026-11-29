@@ -76,6 +76,23 @@ def globs_overlap(a: list[str], b: list[str]) -> bool:
     return False
 
 
+DEPLOY_PLAYBOOKS = {"T17", "OP-rollback", "OP-destroy"}
+
+
+def _deploy_scope(params: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    """Only deploy steps receive cloud credentials (and Docker, for 'This computer'). Every other task — including
+    those that read untrusted code — gets the model key alone (enterprise.md §1, injection defence)."""
+    if params.get("playbook") not in DEPLOY_PLAYBOOKS:
+        return {"credentials": [], "docker_access": False}
+    from ..sandbox import deploy_env
+
+    try:
+        cloud = packs.get_cloud(ctx["product"].get("deploy_target") or "local")
+    except packs.PackError:
+        return {"credentials": [], "docker_access": False}
+    return {"credentials": deploy_env(cloud), "docker_access": bool(cloud.get("docker_access"))}
+
+
 class RunManager:
     def __init__(self) -> None:
         self._tasks: dict[int, asyncio.Task[None]] = {}
@@ -333,6 +350,7 @@ class RunManager:
                     instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"],
                     stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"], params=params,
                     extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
+                    **_deploy_scope(params, ctx),
                 )
                 if loop_no > 1:
                     await emit("warn", f"Task loop {loop_no}/{TASK_LOOPS}: fixing {len(problems)} problem(s)")

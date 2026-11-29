@@ -1,13 +1,14 @@
 name: specloom
 
 # Trust boundaries (docs/specs/enterprise.md §1):
-#   web   -> api (control plane: no model/cloud credentials, no Docker socket)
-#   worker (execution plane: credentials + Docker socket) -> one locked-down sandbox container per task
+#   web    -> api (control plane: no model/cloud credentials, no Docker at all)
+#   worker (execution plane: credentials) -> sandbox-engine: SpecLoom's OWN Docker engine, never this machine's
+#   sandbox-engine -> one locked-down container per task; products for "This computer" also run here
+# The host's Docker socket is not mounted anywhere. (Legacy: docker-compose.host-socket.yml, not recommended.)
 x-paths: &paths
-  # Absolute host paths are required because sandbox containers are started on the host's Docker engine.
+  # Worker and sandbox engine mount the same folders at the same paths, so no path translation is needed.
   SPECLOOM_WORKSPACE: /workspace
   SPECLOOM_SOURCES: /sources
-  SPECLOOM_PATH_MAP: "/workspace=${SPECLOOM_WORKSPACE_HOST:-${PWD}/../SpecLoomProjects};/sources=${SPECLOOM_SOURCES_HOST:-${PWD}/../SpecLoomSources}"
 
 services:
   db:
@@ -53,7 +54,7 @@ services:
   worker:
     build: ./apps/api
     command: ["python", "-m", "specloom.worker"]
-    user: root   # needed only to talk to the Docker socket; tasks themselves run as uid 10001 in sandboxes
+    user: root   # owns files written by sandboxes; it has no access to this machine's Docker
     env_file:
       - path: .env
         required: false
@@ -64,31 +65,55 @@ services:
       SPECLOOM_PACKS_DIR: /packs
       SPECLOOM_SANDBOX: ${SPECLOOM_SANDBOX:-docker}
       SPECLOOM_SANDBOX_IMAGE: specloom-sandbox:latest
+      SPECLOOM_SANDBOX_CONTEXT: /sandbox-context            # built inside the engine on first start
+      SPECLOOM_SANDBOX_IMAGE_PULL: ${SPECLOOM_SANDBOX_IMAGE_PULL:-}   # or pull a published image instead
+      SPECLOOM_SANDBOX_RUNTIME: ${SPECLOOM_SANDBOX_RUNTIME:-}  # e.g. runsc if the engine has gVisor
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+      SPECLOOM_DEPLOY_DOCKER: engine
+      SPECLOOM_LOCAL_HOST_ALIAS: docker                      # "This computer" products run in the engine
       SPECLOOM_PORTAL_URL: ${SPECLOOM_PORTAL_URL:-http://localhost:3000}
+      INSTALL_AZURE_CLI: ${INSTALL_AZURE_CLI:-false}
+      INSTALL_AWS_CLI: ${INSTALL_AWS_CLI:-false}
+      INSTALL_GCLOUD: ${INSTALL_GCLOUD:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     volumes:
       - ./packs:/packs:ro
+      - ./apps/sandbox:/sandbox-context:ro
+      - specloom-engine-certs:/certs:ro
       - ${SPECLOOM_WORKSPACE_HOST:-${PWD}/../SpecLoomProjects}:/workspace
       - ${SPECLOOM_SOURCES_HOST:-${PWD}/../SpecLoomSources}:/sources:ro
-      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy
-      sandbox-image:
-        condition: service_completed_successfully
+      sandbox-engine:
+        condition: service_healthy
 
-  # Builds the sandbox image once; the worker starts containers from it.
-  sandbox-image:
-    build:
-      context: ./apps/sandbox
-      args:
-        INSTALL_AZURE_CLI: ${INSTALL_AZURE_CLI:-false}
-        INSTALL_AWS_CLI: ${INSTALL_AWS_CLI:-false}
-        INSTALL_GCLOUD: ${INSTALL_GCLOUD:-false}
-    image: specloom-sandbox:latest
-    command: ["true"]
+  # SpecLoom's own Docker engine. Agents' containers and local products run here, isolated from this machine's
+  # Docker (other containers, images and the host filesystem are not reachable). Privileged applies to this
+  # container only; for a user-space kernel add gVisor to it and set SPECLOOM_SANDBOX_RUNTIME=runsc.
+  sandbox-engine:
+    image: docker:27-dind
+    privileged: true
+    hostname: docker
+    networks:
+      default:
+        aliases: [docker]
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - specloom-engine-certs:/certs
+      - specloom-engine-data:/var/lib/docker
+      - ${SPECLOOM_WORKSPACE_HOST:-${PWD}/../SpecLoomProjects}:/workspace
+      - ${SPECLOOM_SOURCES_HOST:-${PWD}/../SpecLoomSources}:/sources:ro
+    ports:
+      - "127.0.0.1:8080-8089:8080-8089"   # products deployed to "This computer" open on your localhost
+    healthcheck:
+      test: ["CMD", "docker", "--tls", "--tlscacert", "/certs/client/ca.pem", "--tlscert", "/certs/client/cert.pem",
+             "--tlskey", "/certs/client/key.pem", "-H", "tcp://localhost:2376", "info"]
+      interval: 5s
+      retries: 30
 
   web:
     build:
@@ -125,3 +150,5 @@ services:
 
 volumes:
   specloom-db:
+  specloom-engine-certs:
+  specloom-engine-data:

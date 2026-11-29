@@ -26,3 +26,11 @@ SpecLoomProjects/
 .DS_Store
 .idea/
 .vscode/
+
+# packaging outputs
+apps/web/out/
+apps/api/specloom/_bundle/
+apps/api/dist/
+apps/api/build/
+packages/*/dist/
+*.tgz

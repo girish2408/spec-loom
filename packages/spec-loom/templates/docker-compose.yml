@@ -1,0 +1,101 @@
+# Written by `npx spec-loom up`. Edit .env next to this file, not this file (it is rewritten on upgrade).
+name: specloom
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: specloom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: specloom
+    volumes:
+      - specloom-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U specloom"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Portal + API (control plane): no model or cloud keys, no Docker.
+  api:
+    image: ${SPECLOOM_IMAGE}
+    environment:
+      DATABASE_URL: postgresql+psycopg://specloom:${POSTGRES_PASSWORD}@db:5432/specloom
+      SPECLOOM_PACKS_DIR: /packs
+      SPECLOOM_WORKSPACE: /workspace
+      SPECLOOM_EMBEDDED_WORKER: "0"
+      SPECLOOM_AUTH: ${SPECLOOM_AUTH:-token}
+      SPECLOOM_BOOTSTRAP_ADMIN_TOKEN: ${SPECLOOM_BOOTSTRAP_ADMIN_TOKEN}
+      SPECLOOM_CORS_ORIGINS: http://localhost:${SPECLOOM_PORT}
+      SPECLOOM_PORTAL_URL: http://localhost:${SPECLOOM_PORT}
+      SPECLOOM_TENANCY: ${SPECLOOM_TENANCY:-single}
+    volumes:
+      - ./packs:/packs:ro
+      - ${SPECLOOM_WORKSPACE_HOST}:/workspace
+    ports:
+      - "127.0.0.1:${SPECLOOM_PORT}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Execution plane: holds keys, drives SpecLoom's own sandbox engine (never this machine's Docker).
+  worker:
+    image: ${SPECLOOM_IMAGE}
+    command: ["python", "-m", "specloom.worker"]
+    user: root
+    environment:
+      DATABASE_URL: postgresql+psycopg://specloom:${POSTGRES_PASSWORD}@db:5432/specloom
+      SPECLOOM_PACKS_DIR: /packs
+      SPECLOOM_WORKSPACE: /workspace
+      SPECLOOM_SECRET_KEY: ${SPECLOOM_SECRET_KEY}
+      SPECLOOM_SANDBOX: docker
+      SPECLOOM_SANDBOX_IMAGE: specloom-sandbox:latest
+      SPECLOOM_SANDBOX_IMAGE_PULL: ${SPECLOOM_SANDBOX_IMAGE}
+      SPECLOOM_SANDBOX_RUNTIME: ${SPECLOOM_SANDBOX_RUNTIME:-}
+      SPECLOOM_MAX_PARALLEL: ${SPECLOOM_MAX_PARALLEL:-4}
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+      SPECLOOM_DEPLOY_DOCKER: engine
+      SPECLOOM_LOCAL_HOST_ALIAS: docker
+      SPECLOOM_PORTAL_URL: http://localhost:${SPECLOOM_PORT}
+    volumes:
+      - ./packs:/packs:ro
+      - specloom-engine-certs:/certs:ro
+      - ${SPECLOOM_WORKSPACE_HOST}:/workspace
+    depends_on:
+      db:
+        condition: service_healthy
+      sandbox-engine:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      replicas: ${SPECLOOM_WORKERS:-1}
+
+  sandbox-engine:
+    image: docker:27-dind
+    privileged: true
+    hostname: docker
+    networks:
+      default:
+        aliases: [docker]
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - specloom-engine-certs:/certs
+      - specloom-engine-data:/var/lib/docker
+      - ${SPECLOOM_WORKSPACE_HOST}:/workspace
+    ports:
+      - "127.0.0.1:8080-8089:8080-8089"
+    healthcheck:
+      test: ["CMD", "docker", "--tls", "--tlscacert", "/certs/client/ca.pem", "--tlscert", "/certs/client/cert.pem",
+             "--tlskey", "/certs/client/key.pem", "-H", "tcp://localhost:2376", "info"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  specloom-db:
+  specloom-engine-certs:
+  specloom-engine-data:

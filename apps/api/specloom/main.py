@@ -29,6 +29,7 @@ from .config import get_settings
 from .db import init_engine, session_scope
 from .intake import Intake, review
 from .models import ApiToken, Approval, Event, Node, Project, Run
+from .portal import PortalMiddleware
 from .worker import enqueue, run_worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -79,6 +80,7 @@ class StripApiPrefix:
 
 
 app.add_middleware(StripApiPrefix)
+app.add_middleware(PortalMiddleware)  # outermost: bundled portal at /, API at /api (pip install)
 
 viewer = require("viewer")
 requester = require("requester")
@@ -426,6 +428,53 @@ def decide(approval_id: int, body: Decision, request: Request) -> dict:
             governance.cr_status(product_dir, cr_ref, "approved" if body.decision == "approved" else "rejected",
                                  actor=who.subject, run_id=run_id, note=body.comment or "")
     enqueue(run_id, "wake", who.subject)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- keys (secrets_store.py)
+
+
+class KeyIn(BaseModel):
+    value: str = Field(min_length=1, max_length=20000)
+
+
+@app.get("/settings/keys")
+def list_keys(_: Principal = Depends(admin)) -> dict:
+    from . import secrets_store
+
+    caps = service.capabilities()
+    return {"stored": secrets_store.listing(), "allowed": secrets_store.allowed_names(),
+            "can_store": bool(caps.get("secret_public_key")),
+            "note": None if caps.get("secret_public_key") else
+            "The worker has no SPECLOOM_SECRET_KEY (or is offline), so keys cannot be stored yet."}
+
+
+@app.put("/settings/keys/{name}")
+def put_key(name: str, body: KeyIn, who: Principal = Depends(admin)) -> dict:
+    from . import secrets_store
+
+    public = service.capabilities().get("secret_public_key")
+    if not public:
+        raise HTTPException(409, "The worker cannot receive keys yet (no SPECLOOM_SECRET_KEY, or offline)")
+    try:
+        secrets_store.put(name, body.value, who.subject, public)
+    except secrets_store.SecretError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if embedded_worker():
+        secrets_store.load_into_env()
+    audit.record(who.subject, "key.set", name, {})
+    return {"ok": True, "name": name}
+
+
+@app.delete("/settings/keys/{name}")
+def delete_key(name: str, who: Principal = Depends(admin)) -> dict:
+    from . import secrets_store
+
+    if not secrets_store.delete(name):
+        raise HTTPException(404, "No such key")
+    if embedded_worker():
+        secrets_store.load_into_env()
+    audit.record(who.subject, "key.delete", name, {})
     return {"ok": True}
 
 

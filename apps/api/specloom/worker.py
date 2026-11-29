@@ -74,18 +74,31 @@ def _dispatch(run_id: int, action: str) -> None:
         raise ValueError(f"Unknown command {action}")
 
 
+def _engine_kind() -> str:
+    """isolated = SpecLoom's own sandbox engine (compose); host = this machine's Docker (pip install); none."""
+    host = os.environ.get("DOCKER_HOST", "")
+    if host.startswith("tcp://"):
+        return "isolated"
+    return "host" if os.environ.get("SPECLOOM_SANDBOX") == "docker" else "none"
+
+
 def local_capabilities() -> dict:
-    from . import __version__, packs
+    from . import __version__, packs, secrets_store
     from .harness import list_harnesses
-    from .sandbox import get_sandbox
+    from .sandbox import get_sandbox, image_status
 
     sandbox = get_sandbox()
+    stored = secrets_store.load_into_env()  # keys typed into the portal become usable within seconds
     return {
         "version": __version__,
-        "sandbox": {"mode": sandbox.mode, "secure": sandbox.secure, "image": sandbox.image},
+        "sandbox": {"mode": sandbox.mode, "secure": sandbox.secure, "image": sandbox.image,
+                    "runtime": sandbox.runtime or "runc", "engine": _engine_kind(),
+                    "image_status": image_status.get(sandbox.image, "unknown" if sandbox.secure else "n/a")},
         "harnesses": list_harnesses(),
         "clouds": [packs.cloud_readiness(c) for c in packs.list_clouds()],
         "webhook": bool(os.environ.get("SPECLOOM_WEBHOOK_URL")),
+        "secret_public_key": secrets_store.public_key_b64(),
+        "stored_keys": stored,
     }
 
 
@@ -124,6 +137,10 @@ def resume_live_runs() -> list[int]:
 
 
 async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
+    from .sandbox import ensure_image, get_sandbox
+
+    sandbox = get_sandbox()
+    prepare = asyncio.create_task(ensure_image(sandbox.image)) if sandbox.mode == "docker" else None
     resumed = resume_live_runs()
     if resumed:
         log.info("resumed runs %s", resumed)
@@ -143,6 +160,8 @@ async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
             await asyncio.wait_for(stop.wait(), timeout=poll_s)
         except TimeoutError:
             pass
+    if prepare is not None and not prepare.done():
+        prepare.cancel()
     await manager.shutdown()
 
 

@@ -343,7 +343,7 @@ async def _perf(ctx: GateContext, emit: Emit) -> GateResult:
     for script in scripts:
         rel = script.relative_to(ctx.product_dir)
         await emit("info", f"$ k6 run {rel} against {base}")
-        code, out = await _sh(f"k6 run --quiet -e BASE_URL={_reachable(base)} {rel}", ctx.product_dir, timeout=1800)
+        code, out = await _sh(f"k6 run --quiet -e BASE_URL={_reachable_in_sandbox(base)} {rel}", ctx.product_dir, timeout=1800)
         for line in out.splitlines()[-12:]:
             await emit("debug", line)
         if code != 0:
@@ -477,7 +477,8 @@ async def _infra_verify(ctx: GateContext, emit: Emit) -> GateResult:
         return GateResult(False, f"`{cli}` CLI is not installed on the worker (fails closed)")
     from ..sandbox import deploy_env
 
-    code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-verify")
+    code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-verify",
+                          docker=bool(cloud.get("docker_access")))
     value = out.strip().splitlines()[-1].strip() if out.strip() else ""
     if code != 0 or not value or value in ("0", "[]"):
         return GateResult(False, f"No resources found in {cloud['name']} (`{cmd}` → exit {code}):\n{out[-1500:]}")
@@ -486,8 +487,19 @@ async def _infra_verify(ctx: GateContext, emit: Emit) -> GateResult:
 
 
 def _reachable(url: str) -> str:
-    """Inside the API container, localhost means the container; reach the host instead."""
-    if os.environ.get("SPECLOOM_IN_DOCKER") and urlparse(url).hostname in ("localhost", "127.0.0.1"):
+    """From the worker: 'localhost' products run on the host, or inside the isolated sandbox engine (compose)."""
+    alias = os.environ.get("SPECLOOM_LOCAL_HOST_ALIAS") or ("host.docker.internal" if os.environ.get("SPECLOOM_IN_DOCKER")
+                                                            else "")
+    if alias and urlparse(url).hostname in ("localhost", "127.0.0.1"):
+        return url.replace(urlparse(url).hostname or "localhost", alias, 1)
+    return url
+
+
+def _reachable_in_sandbox(url: str) -> str:
+    """From inside a sandbox container, the machine (or engine) running the product is host.docker.internal."""
+    from ..sandbox import get_sandbox
+
+    if get_sandbox().mode == "docker" and urlparse(url).hostname in ("localhost", "127.0.0.1"):
         return url.replace(urlparse(url).hostname or "localhost", "host.docker.internal", 1)
     return url
 
@@ -566,7 +578,7 @@ async def _contract_test(ctx: GateContext, emit: Emit) -> GateResult:
 
     if get_sandbox().mode != "docker" and not shutil.which("schemathesis"):
         return GateResult(False, "schemathesis is not available on the worker (fails closed)")
-    code, out = await _sh(f"schemathesis run {SPEC}/contracts/openapi.yaml --url {_reachable(root)} "
+    code, out = await _sh(f"schemathesis run {SPEC}/contracts/openapi.yaml --url {_reachable_in_sandbox(root)} "
                           "--checks all --max-examples 25", ctx.product_dir, timeout=1800, label="contract")
     if code != 0:
         return GateResult(False, "The live API does not match the frozen contract:\n" + "\n".join(out.splitlines()[-40:]))
@@ -584,7 +596,8 @@ async def _infra_gone(ctx: GateContext, emit: Emit) -> GateResult:
     cmd = (cloud.get("verify") or "").replace("{slug}", ctx.params.get("slug") or ctx.product_dir.name)
     if not cmd:
         return GateResult(True, "No verification command for this target")
-    code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-gone")
+    code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-gone",
+                          docker=bool(cloud.get("docker_access")))
     value = out.strip().splitlines()[-1].strip() if out.strip() else ""
     if code == 0 and value not in ("", "0", "[]"):
         return GateResult(False, f"Resources still exist after destroy: {value[:500]}")
@@ -598,11 +611,12 @@ def _non_empty(path: Path) -> bool:
 
 
 async def _sh(cmd: str, cwd: Path, timeout: int = 1800, env_names: list[str] | None = None,
-              label: str = "gate") -> tuple[int, str]:
+              label: str = "gate", docker: bool = False) -> tuple[int, str]:
     """Every gate command runs in the task sandbox with only the env it needs (none by default)."""
-    from ..sandbox import get_sandbox
+    from ..sandbox import docker_access, get_sandbox
 
-    return await get_sandbox().run(cmd, cwd, env_names=env_names or [], timeout=timeout, label=label)
+    return await get_sandbox().run(cmd, cwd, env_names=env_names or [], timeout=timeout, label=label,
+                                   docker=docker_access() if docker else None)
 
 
 _GATES = {

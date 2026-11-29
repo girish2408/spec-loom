@@ -1,15 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError, Me, setToken } from "@/lib/api";
 
 export default function SignIn() {
   const [token, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  async function submit() {
+  useEffect(() => {
+    // `specloom start` opens /signin#token=… — the fragment never reaches a server log
+    const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    if (fromLink) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      void submit(fromLink);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function submit(value?: string) {
     setError(null);
-    setToken(token.trim());
+    setToken((value ?? token).trim());
     try {
       const me = await api<Me>("/auth/me");
       const next = new URLSearchParams(window.location.search).get("next") || "/";
@@ -33,7 +43,7 @@ export default function SignIn() {
         <span>Access token</span>
         <input type="text" value={token} onChange={(e) => setValue(e.target.value)} placeholder="slt_…" autoComplete="off" />
       </label>
-      <button className="btn btn-primary btn-lg" onClick={submit} disabled={!token.trim()}>
+      <button className="btn btn-primary btn-lg" onClick={() => submit()} disabled={!token.trim()}>
         Sign in
       </button>
     </div>

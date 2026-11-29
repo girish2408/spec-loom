@@ -11,6 +11,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git gnupg unzip python3 python3-pip python3-venv make g++ \
  && rm -rf /var/lib/apt/lists/*
 
+# Docker CLI + compose plugin (client only). Only deploy steps to "This computer" are given an engine to talk to.
+RUN install -m 0755 -d /etc/apt/keyrings \
+ && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" \
+    > /etc/apt/sources.list.d/docker.list \
+ && apt-get update && apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin \
+ && rm -rf /var/lib/apt/lists/*
+
 # Coding agents + deploy/verify tools
 RUN npm install -g @anthropic-ai/claude-code @openai/codex @railway/cli eas-cli && npm cache clean --force
 RUN pip3 install --no-cache-dir --break-system-packages checkov schemathesis pytest ruff
