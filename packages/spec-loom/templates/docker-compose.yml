@@ -74,7 +74,7 @@ services:
       replicas: ${SPECLOOM_WORKERS:-1}
 
   sandbox-engine:
-    image: docker:27-dind
+    image: docker:29-dind
     privileged: true
     hostname: docker
     networks:

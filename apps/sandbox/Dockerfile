@@ -13,7 +13,7 @@ ARG OSV_SCANNER_VERSION=1.9.1
 ARG SYFT_VERSION=1.17.0
 ARG HADOLINT_VERSION=2.12.0
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       ca-certificates curl git gnupg unzip python3 python3-pip python3-venv make g++ \
  && rm -rf /var/lib/apt/lists/*
 

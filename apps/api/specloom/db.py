@@ -60,7 +60,10 @@ def _add_missing_columns(engine) -> None:
                 if column.name in existing:
                     continue
                 ddl_type = column.type.compile(dialect=engine.dialect)
-                conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {ddl_type}'))
+                quote = engine.dialect.identifier_preparer.quote
+                # Identifiers come from SpecLoom's own models (never user input) and are quoted by the dialect.
+                ddl = f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(column.name)} {ddl_type}"
+                conn.execute(text(ddl))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
 
 
 @contextmanager

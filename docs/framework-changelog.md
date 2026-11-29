@@ -18,3 +18,8 @@ merged only after the benchmark showed no regression. See docs/specs/evolution.m
   pinned image instead of `aquasecurity/trivy-action`; the sandbox verifies the SHA-256 of every downloaded tool;
   `packs/standards.yaml` lists `known_bad` releases, which the framework health check never proposes and flags as
   urgent if pinned; the security steering now requires SHA-pinned CI actions and least-privilege CI tokens.
+- Findings from SpecLoom's own first full scan, all fixed: shell injection via workflow inputs in benchmark.yml
+  (inputs now passed through `env:`); curl piped into an interpreter in ci.yml; DDL identifiers now quoted by the
+  dialect; release and API images moved to Docker CLI 29.10.1 (the 27.3.1 binary was built with Go 1.22.7: 26 Go
+  standard-library CVEs, one critical) and the sandbox engine to docker:29-dind; every image applies OS security
+  updates at build time; the planted test key is assembled at runtime.

@@ -94,7 +94,7 @@ services:
   # Docker (other containers, images and the host filesystem are not reachable). Privileged applies to this
   # container only; for a user-space kernel add gVisor to it and set SPECLOOM_SANDBOX_RUNTIME=runsc.
   sandbox-engine:
-    image: docker:27-dind
+    image: docker:29-dind
     privileged: true
     hostname: docker
     networks:

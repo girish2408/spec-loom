@@ -35,7 +35,9 @@ def latest_release(repo: str, token: str) -> str | None:
 def main() -> int:
     standards = yaml.safe_load((ROOT / "packs" / "standards.yaml").read_text("utf-8")) or {}
     tools = standards.get("tools", [])
-    pins = evolution.pinned_versions((ROOT / "apps" / "sandbox" / "Dockerfile").read_text("utf-8"))
+    pins: dict[str, str] = {}
+    for dockerfile in (ROOT / "apps" / "sandbox" / "Dockerfile", ROOT / "Dockerfile", ROOT / "apps" / "api" / "Dockerfile"):
+        pins.update(evolution.pinned_versions(dockerfile.read_text("utf-8")))
     token = os.environ.get("GITHUB_TOKEN", "")
     updates, unchecked = None, []
     if token:

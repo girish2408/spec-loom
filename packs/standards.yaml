@@ -48,4 +48,5 @@ tools:
   - { id: hadolint, arg: HADOLINT_VERSION, repo: hadolint/hadolint }
   - { id: checkov, pinned_in: pip, repo: bridgecrewio/checkov }
   - { id: k6, arg: K6_VERSION, repo: grafana/k6 }
+  - { id: docker-cli, arg: DOCKER_VERSION, repo: moby/moby, note: "release image + API image; keep the sandbox engine (docker:<major>-dind) on the same major" }
   - { id: zap, image: ghcr.io/zaproxy/zaproxy:stable, repo: zaproxy/zaproxy }
