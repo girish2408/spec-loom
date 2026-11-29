@@ -1,0 +1,263 @@
+"""`specloom` — install SpecLoom on a machine and run it (pip install spec-loom).
+
+    specloom init      create ~/.specloom (config, editable packs, admin token) and build the sandbox image
+    specloom start     run the portal + API + worker on http://localhost:8000 and open the browser
+    specloom worker    run an extra worker (needs a shared PostgreSQL DATABASE_URL)
+    specloom doctor    check Docker, git, sandbox image, model keys and ports
+    specloom signin    print the sign-in link again
+    specloom sandbox build   (re)build the locked-down sandbox image the agents run in
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import webbrowser
+from pathlib import Path
+
+from . import __version__
+from .config import BUNDLE_DIR, _repo_root, home_dir
+
+SANDBOX_IMAGE = "specloom-sandbox:latest"
+CONFIG = "config.env"
+
+
+# ---------------------------------------------------------------------------- config file
+
+
+def read_config(home: Path) -> dict[str, str]:
+    path = home / CONFIG
+    values: dict[str, str] = {}
+    if path.is_file():
+        for line in path.read_text("utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, _, value = line.partition("=")
+                values[key.strip()] = value.strip().strip('"')
+    return values
+
+
+def write_config(home: Path, values: dict[str, str]) -> None:
+    lines = ["# SpecLoom configuration (created by `specloom init`). Keys you add in the portal are stored",
+             "# encrypted in the database, not here.", ""]
+    lines += [f"{k}={v}" for k, v in values.items()]
+    path = home / CONFIG
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.chmod(0o600)
+
+
+def apply_config(home: Path) -> dict[str, str]:
+    """Environment for the server: config.env, overridden by anything already set in the shell."""
+    values = read_config(home)
+    for key, value in values.items():
+        os.environ.setdefault(key, value)
+    os.environ.setdefault("SPECLOOM_HOME", str(home))
+    return values
+
+
+# ---------------------------------------------------------------------------- checks
+
+
+def docker_ok() -> bool:
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def image_present(image: str = SANDBOX_IMAGE) -> bool:
+    try:
+        return subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def port_free(host: str, port: int) -> bool:
+    with socket.socket() as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex((host, port)) != 0
+
+
+def sandbox_context() -> Path | None:
+    for candidate in (BUNDLE_DIR / "sandbox", (_repo_root() or Path("/nonexistent")) / "apps" / "sandbox"):
+        if (candidate / "Dockerfile").is_file():
+            return candidate
+    return None
+
+
+# ---------------------------------------------------------------------------- commands
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    home = Path(args.home).expanduser().resolve() if args.home else home_dir()
+    home.mkdir(parents=True, exist_ok=True)
+    values = read_config(home)
+    workspace = Path(args.workspace or values.get("SPECLOOM_WORKSPACE") or Path.home() / "SpecLoomProjects").expanduser()
+    workspace.mkdir(parents=True, exist_ok=True)
+    values.setdefault("SPECLOOM_AUTH", "token")
+    values.setdefault("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "slt_" + secrets.token_urlsafe(32))
+    values.setdefault("SPECLOOM_SECRET_KEY", secrets.token_urlsafe(32))
+    values["SPECLOOM_WORKSPACE"] = str(workspace)
+    values.setdefault("DATABASE_URL", f"sqlite:///{home / 'specloom.db'}")
+    values.setdefault("SPECLOOM_SANDBOX", "docker" if docker_ok() else "local")
+    write_config(home, values)
+
+    packs = home / "packs"
+    bundled = BUNDLE_DIR / "packs" if (BUNDLE_DIR / "packs").is_dir() else (_repo_root() or Path()) / "packs"
+    if not packs.exists() and bundled.is_dir():
+        shutil.copytree(bundled, packs)
+        print(f"✓ Company packs copied to {packs} — edit them to match how your company works")
+    print(f"✓ SpecLoom home: {home}")
+    print(f"✓ Products will be created in: {workspace}")
+
+    if values["SPECLOOM_SANDBOX"] == "docker" and not args.no_sandbox and not image_present():
+        print("… Building the sandbox image the agents run in (first time only, a few minutes)")
+        cmd_sandbox_build(args)
+    elif values["SPECLOOM_SANDBOX"] != "docker":
+        print("! Docker not found: agents will run as local processes (fine for a demo, not isolated).")
+        print("  Install Docker Desktop, then run `specloom init` again for isolated sandboxes.")
+    print("\nNext: `specloom start` — then add your model key in Settings → Keys.")
+    return 0
+
+
+def cmd_sandbox_build(args: argparse.Namespace) -> int:
+    context = sandbox_context()
+    if context is None:
+        print("Sandbox Dockerfile not found in this installation.", file=sys.stderr)
+        return 1
+    build = ["docker", "build", "-t", SANDBOX_IMAGE, str(context)]
+    for flag in getattr(args, "with_cli", None) or []:
+        build[2:2] = ["--build-arg", f"INSTALL_{flag.upper()}_CLI=true" if flag != "gcloud" else "INSTALL_GCLOUD=true"]
+    return subprocess.call(build)  # noqa: S603
+
+
+def signin_url(host: str, port: int, home: Path) -> str:
+    token = read_config(home).get("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "")
+    shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
+    return f"http://{shown}:{port}/signin#token={token}" if token else f"http://{shown}:{port}/"
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    home = home_dir()
+    if not (home / CONFIG).is_file():
+        print("First run: setting up SpecLoom …")
+        cmd_init(argparse.Namespace(home=None, workspace=None, no_sandbox=args.no_sandbox))
+    apply_config(home)
+    if not port_free(args.host, args.port):
+        print(f"Port {args.port} is already in use. Stop the other process or use --port.", file=sys.stderr)
+        return 1
+    os.environ.setdefault("SPECLOOM_EMBEDDED_WORKER", "0" if args.no_worker else "1")
+    os.environ.setdefault("SPECLOOM_CORS_ORIGINS", f"http://localhost:{args.port},http://127.0.0.1:{args.port}")
+    os.environ.setdefault("SPECLOOM_PORTAL_URL", f"http://localhost:{args.port}")
+    if os.environ.get("SPECLOOM_SANDBOX") == "docker" and not image_present():
+        print("! Sandbox image missing: run `specloom sandbox build` (agents cannot start until it exists).")
+    url = signin_url(args.host, args.port, home)
+    print(f"\nSpecLoom {__version__} is starting at http://localhost:{args.port}")
+    print(f"Sign in: {url}\n(Keep this link private: it signs you in as admin. `specloom signin` prints it again.)\n")
+    if not args.no_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:  # noqa: BLE001,S110 - no browser on this machine is fine
+            pass
+    import uvicorn
+
+    uvicorn.run("specloom.main:app", host=args.host, port=args.port, log_level=args.log_level)
+    return 0
+
+
+def cmd_worker(_: argparse.Namespace) -> int:
+    apply_config(home_dir())
+    from .worker import main as worker_main
+
+    worker_main()
+    return 0
+
+
+def cmd_signin(args: argparse.Namespace) -> int:
+    print(signin_url("localhost", args.port, home_dir()))
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    home = home_dir()
+    values = apply_config(home)
+    checks: list[tuple[str, bool, str]] = []
+    checks.append(("Python ≥ 3.11", sys.version_info >= (3, 11), sys.version.split()[0]))
+    checks.append(("git", bool(shutil.which("git")), shutil.which("git") or "install git"))
+    has_docker = docker_ok()
+    checks.append(("Docker running", has_docker, "isolated sandboxes" if has_docker else "agents would run unisolated"))
+    if has_docker:
+        checks.append(("Sandbox image", image_present(), "run `specloom sandbox build`" if not image_present() else SANDBOX_IMAGE))
+    checks.append(("Initialised", (home / CONFIG).is_file(), str(home)))
+    checks.append(("Portal bundled", (BUNDLE_DIR / "portal" / "index.html").is_file() or bool(_repo_root()),
+                   "web UI included" if (BUNDLE_DIR / "portal").is_dir() else "source checkout: run apps/web"))
+    checks.append((f"Port {args.port} free", port_free("127.0.0.1", args.port), "or SpecLoom is already running"))
+    try:
+        from . import secrets_store
+        from .db import init_engine
+
+        init_engine()
+        stored = secrets_store.names()
+    except Exception:  # noqa: BLE001 - doctor must not crash
+        stored = []
+    key = any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY")) or any(
+        k in stored for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"))
+    checks.append(("A model key", key, "add one in the portal: Settings → Keys" if not key else "found"))
+    width = max(len(c[0]) for c in checks)
+    for name, ok, note in checks:
+        print(f"{'✓' if ok else '✗'} {name.ljust(width)}  {note}")
+    _ = values
+    return 0 if all(ok for name, ok, _ in checks if name not in (f"Port {args.port} free", "A model key")) else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="specloom", description="SpecLoom — spec-driven autonomous SDLC")
+    parser.add_argument("--version", action="version", version=f"specloom {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    p = sub.add_parser("init", help="set up ~/.specloom and the sandbox image")
+    p.add_argument("--home")
+    p.add_argument("--workspace", help="where products are created (default ~/SpecLoomProjects)")
+    p.add_argument("--no-sandbox", action="store_true", help="skip building the sandbox image")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("start", help="run SpecLoom (portal + API + worker)")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--no-worker", action="store_true", help="API + portal only; run `specloom worker` separately")
+    p.add_argument("--no-sandbox", action="store_true")
+    p.add_argument("--log-level", default="info")
+    p.set_defaults(func=cmd_start)
+
+    sub.add_parser("worker", help="run a worker process").set_defaults(func=cmd_worker)
+
+    p = sub.add_parser("doctor", help="check this machine")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("signin", help="print the admin sign-in link")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(func=cmd_signin)
+
+    p = sub.add_parser("sandbox", help="manage the sandbox image")
+    p.add_argument("action", choices=["build"])
+    p.add_argument("--with-cli", action="append", choices=["azure", "aws", "gcloud"], help="add a cloud CLI")
+    p.set_defaults(func=cmd_sandbox_build)
+
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 0
+    return int(args.func(args) or 0)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

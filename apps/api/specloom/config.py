@@ -7,12 +7,32 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+PACKAGE_DIR = Path(__file__).resolve().parent
+BUNDLE_DIR = PACKAGE_DIR / "_bundle"  # filled by scripts/build_python_package.sh (packs, portal, sandbox)
+
+
+def _repo_root() -> Path | None:
+    """The source checkout this module runs from, if any (specloom -> api -> apps -> repo)."""
+    here = PACKAGE_DIR
+    candidate = here.parents[2] if len(here.parents) > 2 else None
+    return candidate if candidate and (candidate / "packs").is_dir() and (candidate / "apps").is_dir() else None
+
+
+def home_dir() -> Path:
+    """Where an installed SpecLoom keeps its database, packs, keys and config (`specloom init`)."""
+    return Path(os.environ.get("SPECLOOM_HOME", Path.home() / ".specloom")).expanduser().resolve()
+
 
 def _default_framework_root() -> Path:
-    # specloom/config.py -> specloom -> api -> apps -> repo root
-    here = Path(__file__).resolve()
-    candidate = here.parents[3] if len(here.parents) > 3 else here.parent
-    return candidate
+    return _repo_root() or PACKAGE_DIR
+
+
+def _default_packs(framework_root: Path) -> Path:
+    order = (framework_root / "packs", home_dir() / "packs") if _repo_root() else (home_dir() / "packs", BUNDLE_DIR / "packs")
+    for candidate in order:
+        if (candidate / "org-profiles").is_dir():
+            return candidate
+    return framework_root / "packs"
 
 
 @dataclass(frozen=True)
@@ -29,15 +49,16 @@ class Settings:
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     framework_root = Path(os.environ.get("SPECLOOM_FRAMEWORK_ROOT", _default_framework_root())).resolve()
-    packs_dir = Path(os.environ.get("SPECLOOM_PACKS_DIR", framework_root / "packs")).resolve()
-    workspace_root = Path(
-        os.environ.get("SPECLOOM_WORKSPACE", framework_root.parent / "SpecLoomProjects")
-    ).expanduser().resolve()
+    installed = _repo_root() is None
+    packs_dir = Path(os.environ.get("SPECLOOM_PACKS_DIR") or _default_packs(framework_root)).resolve()
+    default_ws = Path.home() / "SpecLoomProjects" if installed else framework_root.parent / "SpecLoomProjects"
+    workspace_root = Path(os.environ.get("SPECLOOM_WORKSPACE", default_ws)).expanduser().resolve()
+    default_db = f"sqlite:///{home_dir() / 'specloom.db'}" if installed else f"sqlite:///{framework_root / 'specloom.db'}"
     sources_env = os.environ.get("SPECLOOM_SOURCES")
     sources_root = Path(sources_env).expanduser().resolve() if sources_env else None
     origins = os.environ.get("SPECLOOM_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
     return Settings(
-        database_url=os.environ.get("DATABASE_URL", f"sqlite:///{framework_root / 'specloom.db'}"),
+        database_url=os.environ.get("DATABASE_URL", default_db),
         framework_root=framework_root,
         packs_dir=packs_dir,
         workspace_root=workspace_root,

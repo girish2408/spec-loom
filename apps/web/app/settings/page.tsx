@@ -6,6 +6,92 @@ import { api, API_URL, ApiError, Me, Meta } from "@/lib/api";
 type Token = { id: number; name: string; subject: string; roles: string[]; created_by: string; created_at: string; last_used_at: string | null; revoked: boolean };
 const ROLES = ["viewer", "requester", "architect", "release-manager", "infra-team", "tech-lead", "product-owner", "admin"];
 
+type StoredKey = { name: string; hint: string; updated_by: string; updated_at: string };
+const COMMON_KEYS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"];
+
+/** Model and cloud keys typed here are sealed to the worker's public key: the API can store them, never read them. */
+function Keys() {
+  const [data, setData] = useState<{ stored: StoredKey[]; allowed: string[]; can_store: boolean; note: string | null } | null>(null);
+  const [name, setName] = useState("ANTHROPIC_API_KEY");
+  const [value, setValue] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => api<typeof data>("/settings/keys").then(setData).catch((e: Error) => setError(e.message));
+  useEffect(() => {
+    load();
+  }, []);
+  async function save() {
+    setError(null);
+    setMsg(null);
+    try {
+      await api(`/settings/keys/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ value }) });
+      setValue("");
+      setMsg(`${name} saved. The worker picks it up within about 10 seconds.`);
+      load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+  async function remove(n: string) {
+    setError(null);
+    try {
+      await api(`/settings/keys/${encodeURIComponent(n)}`, { method: "DELETE" });
+      load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+  if (!data) return null;
+  const others = data.allowed.filter((n) => !COMMON_KEYS.includes(n));
+  return (
+    <div className="card stack" id="keys">
+      <h2>Keys</h2>
+      <p className="muted small">
+        Add your model key (and cloud deploy keys when you need them) here instead of editing files. Keys are encrypted
+        to the worker&apos;s public key: the portal and API can save them but can never show or read them again. A key
+        set in the worker&apos;s environment takes precedence.
+      </p>
+      {data.note && <div className="alert alert-warn small">{data.note}</div>}
+      {error && <div className="alert alert-err">{error}</div>}
+      {msg && <div className="alert alert-info small">{msg}</div>}
+      <div className="grid grid-2">
+        <label className="field">
+          <span>Key</span>
+          <select value={name} onChange={(e) => setName(e.target.value)}>
+            <optgroup label="Models">
+              {COMMON_KEYS.map((n) => <option key={n} value={n}>{n}</option>)}
+            </optgroup>
+            <optgroup label="Other model, cloud and deploy keys">
+              {others.map((n) => <option key={n} value={n}>{n}</option>)}
+            </optgroup>
+          </select>
+        </label>
+        <label className="field">
+          <span>Value</span>
+          <input type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder="sk-ant-…" autoComplete="off" />
+        </label>
+      </div>
+      <div><button className="btn btn-primary" onClick={save} disabled={!data.can_store || !value.trim()}>Save key</button></div>
+      {data.stored.length > 0 && (
+        <table className="tbl">
+          <thead><tr><th>Key</th><th>Value</th><th>Set by</th><th>When</th><th /></tr></thead>
+          <tbody>
+            {data.stored.map((k) => (
+              <tr key={k.name}>
+                <td><code>{k.name}</code></td>
+                <td className="muted">{k.hint}</td>
+                <td className="small">{k.updated_by}</td>
+                <td className="small muted">{new Date(k.updated_at).toLocaleString()}</td>
+                <td><button className="btn btn-danger" onClick={() => remove(k.name)}>Remove</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function Tokens() {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [name, setName] = useState("");
@@ -116,6 +202,7 @@ export default function Settings() {
               </tbody>
             </table>
           </div>
+          {me?.roles.includes("admin") && <Keys />}
           {me?.roles.includes("admin") && meta.auth_mode === "token" && <Tokens />}
           <div className="card">
             <h2>Deployment targets</h2>

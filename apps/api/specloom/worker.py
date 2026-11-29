@@ -75,17 +75,20 @@ def _dispatch(run_id: int, action: str) -> None:
 
 
 def local_capabilities() -> dict:
-    from . import __version__, packs
+    from . import __version__, packs, secrets_store
     from .harness import list_harnesses
     from .sandbox import get_sandbox
 
     sandbox = get_sandbox()
+    stored = secrets_store.load_into_env()  # keys typed into the portal become usable within seconds
     return {
         "version": __version__,
         "sandbox": {"mode": sandbox.mode, "secure": sandbox.secure, "image": sandbox.image},
         "harnesses": list_harnesses(),
         "clouds": [packs.cloud_readiness(c) for c in packs.list_clouds()],
         "webhook": bool(os.environ.get("SPECLOOM_WEBHOOK_URL")),
+        "secret_public_key": secrets_store.public_key_b64(),
+        "stored_keys": stored,
     }
 
 
