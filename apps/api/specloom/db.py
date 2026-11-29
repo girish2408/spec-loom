@@ -50,7 +50,7 @@ def init_engine(url: str | None = None) -> None:
 
 def _add_missing_columns(engine) -> None:
     """Additive in-place upgrade: add nullable columns that newer versions introduced (no destructive changes)."""
-    from sqlalchemy import inspect, text
+    from sqlalchemy import DDL, inspect
 
     inspector = inspect(engine)
     with engine.begin() as conn:
@@ -63,7 +63,7 @@ def _add_missing_columns(engine) -> None:
                 quote = engine.dialect.identifier_preparer.quote
                 # Identifiers come from SpecLoom's own models (never user input) and are quoted by the dialect.
                 ddl = f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(column.name)} {ddl_type}"
-                conn.execute(text(ddl))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
+                conn.execute(DDL(ddl))
 
 
 @contextmanager
