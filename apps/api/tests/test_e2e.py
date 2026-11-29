@@ -19,11 +19,11 @@ def _wait(client: TestClient, run_id: int, statuses: set[str], timeout: float = 
     raise AssertionError(f"run {run_id} stuck in {detail['run']['status']}")
 
 
-def _wait_pending(client: TestClient, run_id: int, timeout: float = 60) -> dict:
+def _wait_pending(client: TestClient, run_id: int, timeout: float = 60, headers: dict | None = None) -> dict:
     """Wait until a decision is needed (a pending approval) or the run ends."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        detail = client.get(f"/runs/{run_id}").json()
+        detail = client.get(f"/runs/{run_id}", headers=headers or {}).json()
         if any(a["status"] == "pending" for a in detail["approvals"]) or detail["run"]["status"] in ("failed", "passed"):
             return detail
         time.sleep(0.2)

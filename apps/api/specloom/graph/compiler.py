@@ -548,7 +548,7 @@ def _apply_portability(nodes: list[NodeSpec], intake: Intake, env: dict[str, Any
     from .. import portability
 
     deferred = intake.cloud_decision == "deferred"
-    clouds = portability.candidates(intake.cloud_candidates, env["guardrails"]) if deferred \
+    clouds = portability.candidates(list(intake.cloud_candidates), env["guardrails"]) if deferred \
         else [env["cloud"]["id"]]
     names = ", ".join(portability.CLOUD_NAMES.get(c, c) for c in clouds)
     table = portability.table(clouds)
@@ -592,14 +592,15 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) ->
     n: list[NodeSpec] = []
     rules = _guidelines(n, intake)
     assess = [
-        NodeSpec("w0.stack", "Detect current stack and structure", 0, "architecture", "analyst", "agent", [],
+        NodeSpec("w0.stack", "Detect current stack and structure", 0, "architecture", "analyst", "agent", ["g.baseline"],
                  [f"{SPEC}/assessment/stack.md"], "Inventory the source app: languages, frameworks, structure.",
                  tier="cheap"),
-        NodeSpec("w0.coverage", "Measure existing tests", 0, "qa", "qa", "agent", [],
+        NodeSpec("w0.coverage", "Measure existing tests", 0, "qa", "qa", "agent", ["g.baseline"],
                  [f"{SPEC}/assessment/tests.md"], "Inventory existing tests and estimate coverage.", tier="cheap"),
     ]
     n.extend(assess)
-    n.append(_gate("g.baseline", "Baseline security scan of source", 0, [], "source_scan"))
+    # runs first: agents start reading the source only after it was scanned for prompt injection
+    n.append(_gate("g.baseline", "Baseline security + prompt-injection scan of source", 0, [], "source_scan"))
     base = [x.key for x in assess] + ["g.baseline", *rules]
     reverse = [
         NodeSpec("w1.reverse", "Reverse-spec: PRD from code", 1, "product", "pm", "agent", base, [f"{SPEC}/prd.md"],
@@ -651,7 +652,7 @@ def compile_graph(
 ) -> list[NodeSpec]:
     from ..intake import slugify
 
-    env = {
+    env: dict[str, Any] = {
         "guardrails": guardrails or {},
         "cloud": cloud or {"id": "local", "name": "This computer (Docker Compose)", "default_region": "local"},
         "slug": slugify(intake.name),

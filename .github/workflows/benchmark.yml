@@ -6,6 +6,8 @@ on:
       harness: { description: "harness", default: "claude_code", required: true }
       target: { description: "deploy target", default: "local", required: true }
       limit: { description: "number of ideas (max 20)", default: "5", required: true }
+      parallel: { description: "ideas at the same time", default: "2", required: true }
+      compare: { description: "compare with benchmarks/baseline-<harness>.json (fails on a regression)", type: boolean, default: true }
 
 permissions:
   contents: read
@@ -28,7 +30,12 @@ jobs:
           printf 'ANTHROPIC_API_KEY=%s\nOPENAI_API_KEY=%s\nRAILWAY_TOKEN=%s\n' "$ANTHROPIC_API_KEY" "$OPENAI_API_KEY" "$RAILWAY_TOKEN" > .env
           docker compose up -d --build --wait db api worker
       - run: pip install httpx pyyaml
-      - run: python benchmarks/run.py --harness "${{ inputs.harness }}" --target "${{ inputs.target }}" --limit "${{ inputs.limit }}" --approve
+      - run: |
+          args="--harness ${{ inputs.harness }} --target ${{ inputs.target }} --limit ${{ inputs.limit }} --parallel ${{ inputs.parallel }} --approve"
+          if [ "${{ inputs.compare }}" = "true" ]; then args="$args --compare benchmarks/baseline-${{ inputs.harness }}.json"; fi
+          python benchmarks/run.py $args
+      - if: always()
+        run: cat benchmarks/results/benchmark-*.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         with:
           name: benchmark-report

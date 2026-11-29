@@ -30,7 +30,41 @@ def capabilities() -> dict:
     return worker_caps(os.environ.get("SPECLOOM_EMBEDDED_WORKER", "1") == "1")
 
 
-def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]:
+HARNESS_KEYS = {"claude_code": ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
+                                 "CLAUDE_CODE_USE_VERTEX"],
+                "codex": ["OPENAI_API_KEY"], "generic": ["GENERIC_API_KEY", "GENERIC_BASE_URL"]}
+
+
+def create_project(intake: Intake, actor: str = "local-admin", tenant: str = "default") -> dict[str, Any]:
+    from . import tenancy
+
+    with tenancy.use(tenant):
+        return _create_project(intake, actor, tenant)
+
+
+def _tenant_ready(tenant: str, harness: str) -> None:
+    """A tenant's runs use its own keys (Settings → Keys); the platform's keys only with SPECLOOM_TENANT_KEY_FALLBACK=1."""
+    import os
+
+    from . import secrets_store
+
+    if tenant == "default" or harness == "simulated":
+        return
+    stored = set(secrets_store.names(tenant))
+    if stored & set(HARNESS_KEYS.get(harness, [])):
+        return
+    if os.environ.get("SPECLOOM_TENANT_KEY_FALLBACK") == "1":
+        return
+    raise ServiceError(f"Your organisation has no key for '{harness}' yet. An admin adds it in Settings → Keys.")
+
+
+def _create_project(intake: Intake, actor: str, tenant: str) -> dict[str, Any]:
+    from . import tenancy
+
+    if tenant != "default" and intake.org_profile == "default":
+        info = tenancy.get(tenant)
+        if info and info.get("org_profile"):
+            intake = intake.model_copy(update={"org_profile": info["org_profile"]})
     try:
         stack = packs.get_stack(intake.stack)
         guardrails = packs.get_guardrails(intake.guardrails)
@@ -57,8 +91,13 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
         raise ServiceError(f"Harness '{intake.harness}' is not allowed by Org Profile '{org['id']}'")
     org_budget = org.get("budgets", {}).get("per_change_usd" if intake.door == "change" else "per_project_usd")
     pack_budget = guardrails.get("cost", {}).get("project_budget_usd")
-    caps = [b for b in (org_budget, pack_budget) if b]
-    budget = min([intake.budget_usd, *caps]) if caps else intake.budget_usd
+    limits = [b for b in (org_budget, pack_budget) if b]
+    budget = min([intake.budget_usd, *limits]) if limits else intake.budget_usd
+    try:
+        tenancy.check_budget(tenant, budget)
+    except tenancy.TenancyError as exc:
+        raise ServiceError(str(exc)) from exc
+    _tenant_ready(tenant, intake.harness)
 
     slug = slugify(intake.name)
     extra: dict[str, Any] = {}
@@ -87,7 +126,7 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
         raise ServiceError(str(exc)) from exc
 
     change_id = intake.cr_ref.lower() if intake.cr_ref else "c1"
-    lessons = governance.lessons_for(org["id"], intake.stack, intake.deploy_target)
+    lessons = governance.lessons_for(org["id"], intake.stack, intake.deploy_target, tenant)
     nodes = compile_graph(intake, stack, org, change_id=change_id, guardrails=guardrails, cloud=cloud, lessons=lessons)
     applied = {ref for spec in nodes for ref in spec.params.get("lessons", [])}
     dot = to_dot(nodes, intake.name, budget)
@@ -95,7 +134,7 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
 
     with session_scope() as s:
         project = Project(
-            name=intake.name, slug=slug, door=intake.door, workspace_path=str(product_dir),
+            tenant=tenant, name=intake.name, slug=slug, door=intake.door, workspace_path=str(product_dir),
             source=intake.source_git_url or intake.source_path or intake.target_product,
             stack=intake.stack, guardrails=intake.guardrails, org_profile=intake.org_profile, intake=intake_data,
         )
@@ -121,7 +160,7 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
     if intake.cloud_decision == "deferred" and intake.door != "change":
         from .portability import CLOUD_NAMES, candidates
 
-        clouds = candidates(intake.cloud_candidates, guardrails)
+        clouds = candidates(list(intake.cloud_candidates), guardrails)
         governance.append(product_dir, "decision",
                           f"Cloud decision deferred (candidates: {', '.join(CLOUD_NAMES[c] for c in clouds)})",
                           status="open", actor=actor, run_id=run_id,

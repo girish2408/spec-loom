@@ -12,8 +12,9 @@ import os
 import signal
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 
+from . import leases
 from .db import init_engine, session_scope
 from .models import Run, RunCommand, WorkerStatus
 from .runner import emit_event, manager
@@ -37,12 +38,23 @@ def is_active(run: Run) -> bool:
 
 
 def _claim(limit: int = 20) -> list[tuple[int, int, str]]:
+    """Commands for runs this worker owns, or that nobody owns (yet). Safe with several workers."""
+    at = datetime.now(UTC)
     with session_scope() as s:
-        rows = list(s.scalars(select(RunCommand).where(RunCommand.claimed_at.is_(None))
-                              .order_by(RunCommand.id).limit(limit)))
-        for row in rows:
-            row.claimed_at = datetime.now(UTC)
-        return [(r.id, r.run_id, r.action) for r in rows]
+        q = (select(RunCommand.id, RunCommand.run_id, RunCommand.action).join(Run, Run.id == RunCommand.run_id)
+             .where(RunCommand.claimed_at.is_(None),
+                    or_(Run.lease_owner.is_(None), Run.lease_owner == leases.WORKER_ID, Run.lease_until.is_(None),
+                        Run.lease_until < at))
+             .order_by(RunCommand.id).limit(limit))
+        candidates = list(s.execute(q))
+    claimed: list[tuple[int, int, str]] = []
+    for command_id, run_id, action in candidates:
+        with session_scope() as s:  # compare-and-set: only one worker wins each command
+            result = s.execute(update(RunCommand).where(RunCommand.id == command_id, RunCommand.claimed_at.is_(None))
+                               .values(claimed_at=datetime.now(UTC)))
+        if (getattr(result, "rowcount", 0) or 0) == 1:
+            claimed.append((command_id, run_id, action))
+    return claimed
 
 
 def _record_error(command_id: int, error: str) -> None:
@@ -103,12 +115,13 @@ def local_capabilities() -> dict:
 
 
 def publish_status() -> None:
+    data = {**local_capabilities(), "worker_id": leases.WORKER_ID, "active_runs": len(manager.active_runs())}
     with session_scope() as s:
-        row = s.get(WorkerStatus, 1)
+        row = s.scalar(select(WorkerStatus).where(WorkerStatus.name == leases.WORKER_ID))
         if row is None:
-            row = WorkerStatus(id=1)
+            row = WorkerStatus(name=leases.WORKER_ID)
             s.add(row)
-        row.data = local_capabilities()
+        row.data = data
         row.updated_at = datetime.now(UTC)
 
 
@@ -117,23 +130,52 @@ def capabilities(embedded: bool) -> dict:
     if embedded:
         return {**local_capabilities(), "worker_online": True}
     with session_scope() as s:
-        row = s.get(WorkerStatus, 1)
-        if row is None:
-            return {"worker_online": False, "harnesses": [], "clouds": [], "sandbox": {"mode": "unknown", "secure": False}}
+        rows = list(s.scalars(select(WorkerStatus).order_by(WorkerStatus.updated_at.desc())))
+    if not rows:
+        return {"worker_online": False, "workers_online": 0, "harnesses": [], "clouds": [],
+                "sandbox": {"mode": "unknown", "secure": False}}
+
+    def fresh(row: WorkerStatus) -> bool:
         beat = row.updated_at if row.updated_at.tzinfo else row.updated_at.replace(tzinfo=UTC)
-        online = datetime.now(UTC) - beat < timedelta(seconds=60)
-        return {**(row.data or {}), "worker_online": online}
+        return datetime.now(UTC) - beat < timedelta(seconds=60)
+
+    online = [r for r in rows if fresh(r)]
+    latest = online[0] if online else rows[0]
+    return {**(latest.data or {}), "worker_online": bool(online), "workers_online": len(online),
+            "workers": [{"id": r.name, "active_runs": (r.data or {}).get("active_runs", 0)} for r in online]}
 
 
-def resume_live_runs() -> list[int]:
-    """Durable execution: runs that were live when the previous worker stopped continue automatically."""
-    with session_scope() as s:
-        ids = [r.id for r in s.scalars(select(Run).where(Run.status.in_(("running", "waiting"))))]
+def _single_worker_db() -> bool:
+    from .config import get_settings
+
+    return get_settings().database_url.startswith("sqlite")
+
+
+def adopt_orphans(startup: bool = False) -> list[int]:
+    """Durable execution: live runs whose worker stopped renewing its lease continue on this worker.
+
+    With SQLite only one worker can exist, so at start-up it takes back its runs immediately instead of waiting for
+    the old lease to expire.
+    """
+    if startup and _single_worker_db():
+        with session_scope() as s:
+            ids = [r.id for r in s.scalars(select(Run).where(Run.status.in_(leases.LIVE)))]
+        force = True
+    else:
+        ids, force = leases.orphans(), False
+    adopted = []
     for run_id in ids:
-        if not manager.is_active(run_id):
-            emit_event(run_id, "Worker restarted: resuming this run", "warn")
-            manager.start(run_id)
-    return ids
+        if manager.is_active(run_id):
+            continue
+        previous = leases.owner(run_id)
+        if manager.start(run_id, force=force):
+            note = "Worker restarted" if previous in (None, leases.WORKER_ID) else f"Worker {previous} stopped"
+            emit_event(run_id, f"{note}: worker {leases.WORKER_ID} resumed this run", "warn")
+            adopted.append(run_id)
+    return adopted
+
+
+resume_live_runs = adopt_orphans  # earlier name
 
 
 async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
@@ -141,7 +183,7 @@ async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
 
     sandbox = get_sandbox()
     prepare = asyncio.create_task(ensure_image(sandbox.image)) if sandbox.mode == "docker" else None
-    resumed = resume_live_runs()
+    resumed = adopt_orphans(startup=True)
     if resumed:
         log.info("resumed runs %s", resumed)
     last_status = 0.0
@@ -149,6 +191,9 @@ async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
         now_s = asyncio.get_running_loop().time()
         if now_s - last_status > 10:
             await asyncio.to_thread(publish_status)
+            adopted = adopt_orphans()
+            if adopted:
+                log.info("adopted runs %s from stopped workers", adopted)
             last_status = now_s
         for command_id, run_id, action in await asyncio.to_thread(_claim):
             try:

@@ -9,7 +9,9 @@ SpecLoom is built the way it builds products: **spec first**.
 
 ```bash
 # API
-cd apps/api && pip install -e ".[dev]" && ruff check specloom tests && pytest -q
+cd apps/api && pip install -e ".[dev]" && ruff check specloom tests && mypy specloom
+pytest -q -m "not slow"   # ~10 s: everything except whole runs
+pytest -q                 # everything, ~8 min (CI also enforces 80% coverage)
 # Portal
 cd apps/web && npm ci && npm run typecheck && npm run build
 # Everything together

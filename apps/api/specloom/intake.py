@@ -20,7 +20,7 @@ class Intake(BaseModel):
     door: Door
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(default="", max_length=8000)
-    platforms: list[Platform] = Field(default_factory=lambda: ["web", "api"])
+    platforms: list[Platform] = Field(default_factory=lambda: list[Platform](["web", "api"]))
     features: list[str] = Field(default_factory=list)
     stack: str = "standard"
     guardrails: str = "default-secure"

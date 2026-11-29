@@ -158,3 +158,15 @@ def test_ledger_tampering_is_detected(isolated_env, tmp_path: Path):
         row = s.scalar(select(LedgerEntry).where(LedgerEntry.ref == "DEC-001"))
         row.actor = "someone-else"
     assert governance.verify(product) == {"ok": False, "entries": 2, "broken_at": 2}
+
+
+def test_same_problem_in_other_words_is_one_lesson(isolated_env):
+    with TestClient(app) as client:
+        run_id = client.post("/projects", json={**NEW, "features": ["Book slot"]}).json()["run_id"]
+    first = governance.raise_lesson(run_id, "review", "review:a.analyze", "Approve the specification", ["T04"],
+                                    "Every screen must support Arabic right-to-left layout and Arabic fonts")
+    second = governance.raise_lesson(run_id, "review", "review:a.analyze", "Approve the specification", ["T04"],
+                                     "Every screen must support Arabic right-to-left layout and fonts, please")
+    other = governance.raise_lesson(run_id, "review", "review:a.analyze", "Approve the specification", ["T04"],
+                                    "Add a dark mode toggle to the settings page")
+    assert first == second != other

@@ -44,9 +44,14 @@ class GenericHarness:
         return True, f"Ready ({os.environ['GENERIC_MODEL']})"
 
     async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult:
-        base = os.environ["GENERIC_BASE_URL"].rstrip("/")
+        from ..sandbox import scoped_env
+
+        cfg = scoped_env(["GENERIC_BASE_URL", "GENERIC_MODEL", "GENERIC_API_KEY"], task.tenant)  # tenant's own first
+        if not cfg.get("GENERIC_BASE_URL") or not cfg.get("GENERIC_MODEL"):
+            return TaskResult(False, "GENERIC_BASE_URL and GENERIC_MODEL are not set for this organisation")
+        base = cfg["GENERIC_BASE_URL"].rstrip("/")
         headers = {"Content-Type": "application/json"}
-        if key := os.environ.get("GENERIC_API_KEY"):
+        if key := cfg.get("GENERIC_API_KEY"):
             headers["Authorization"] = f"Bearer {key}"
             headers["api-key"] = key  # Azure OpenAI style
         price_in = float(os.environ.get("GENERIC_PRICE_IN_PER_MTOK", "0"))
@@ -59,7 +64,7 @@ class GenericHarness:
             for _ in range(int(os.environ.get("GENERIC_MAX_STEPS", "40"))):
                 resp = await client.post(
                     f"{base}/chat/completions", headers=headers,
-                    json={"model": os.environ["GENERIC_MODEL"], "messages": messages, "tools": TOOLS},
+                    json={"model": cfg["GENERIC_MODEL"], "messages": messages, "tools": TOOLS},
                 )
                 resp.raise_for_status()
                 data = resp.json()

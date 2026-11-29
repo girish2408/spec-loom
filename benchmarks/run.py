@@ -2,7 +2,12 @@
 
 Usage:
   python benchmarks/run.py --api http://localhost:8000 --harness claude_code --target local --limit 5
-  python benchmarks/run.py --api http://localhost:8000 --token slt_... --out benchmarks/results
+  python benchmarks/run.py --api http://localhost:8000 --token slt_... --out benchmarks/results --parallel 3
+  python benchmarks/run.py ... --compare benchmarks/baseline-claude_code.json   # exit 1 on a regression
+  python benchmarks/run.py ... --save-baseline                                   # this run becomes the baseline
+
+Every run is scored against benchmarks/targets.yaml and appended to results/history.jsonl, so a change to a
+playbook, a model or SpecLoom itself is measured like a regression test.
 """
 
 from __future__ import annotations
@@ -10,7 +15,9 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
+import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +61,8 @@ def run_idea(client: Any, idea: dict, harness: str, target: str, timeout_s: int,
         "fix_loops": sum(n.get("gate_loops", 0) for n in nodes),
         "gates_passed_first_time": sum(1 for g in gates if g["status"] == "passed" and not g.get("gate_loops")),
         "gates": len(gates),
+        "approvals": len(detail.get("approvals", [])),
+        "review_rounds": max([a.get("round", 1) for a in detail.get("approvals", [])] or [0]),
         "failed": [n["key"] for n in nodes if n["status"] == "failed"],
     }
 
@@ -74,7 +83,47 @@ def summarise(results: list[dict]) -> dict:
     }
 
 
-def report_markdown(meta: dict, summary: dict, results: list[dict]) -> str:
+def load_targets() -> dict:
+    path = HERE / "targets.yaml"
+    return yaml.safe_load(path.read_text()) if path.is_file() else {}
+
+
+def scorecard(summary: dict, targets: dict) -> list[dict]:
+    """Each target: met or not. `min` targets must be reached, `max` targets must not be exceeded."""
+    rows = []
+    for metric, rule in targets.items():
+        value = summary.get(metric)
+        if value is None:
+            rows.append({"metric": metric, "value": None, "target": rule, "met": False})
+            continue
+        met = value >= rule["min"] if "min" in rule else value <= rule["max"]
+        rows.append({"metric": metric, "value": value, "target": rule, "met": bool(met)})
+    return rows
+
+
+REGRESSION = {  # how much worse than the baseline is still acceptable
+    "delivery_rate": ("drop", 0.10),
+    "first_time_gate_pass_rate": ("drop", 0.10),
+    "median_cost_usd": ("rise_pct", 0.50),
+    "median_minutes": ("rise_pct", 0.50),
+}
+
+
+def compare(summary: dict, baseline: dict) -> list[str]:
+    problems = []
+    for metric, (kind, allowed) in REGRESSION.items():
+        new, old = summary.get(metric), baseline.get(metric)
+        if new is None or old is None:
+            continue
+        if kind == "drop" and new < old - allowed:
+            problems.append(f"{metric} fell from {old} to {new} (more than {allowed})")
+        if kind == "rise_pct" and old > 0 and new > old * (1 + allowed):
+            problems.append(f"{metric} rose from {old} to {new} (more than {int(allowed * 100)}%)")
+    return problems
+
+
+def report_markdown(meta: dict, summary: dict, results: list[dict], card: list[dict] | None = None,
+                    regressions: list[str] | None = None) -> str:
     lines = [f"# SpecLoom benchmark — {meta['when']}", "",
              f"Harness `{meta['harness']}` · target `{meta['target']}` · {summary['ideas']} ideas", "",
              "| Metric | Value |", "|---|---|"]
@@ -88,22 +137,36 @@ def report_markdown(meta: dict, summary: dict, results: list[dict]) -> str:
                      f"{r.get('fix_loops', '')} | {r.get('gates_passed_first_time', '')}/{r.get('gates', '')} | "
                      f"{', '.join(r.get('failed', [])) or '—'} |")
     lines += ["", "`*` cost partly estimated (the harness did not report usage)."]
+    if card:
+        lines += ["", "## Scorecard (benchmarks/targets.yaml)", "", "| Metric | Value | Target | Met |", "|---|---|---|---|"]
+        for row in card:
+            rule = row["target"]
+            target = f">= {rule['min']}" if "min" in rule else f"<= {rule['max']}"
+            lines.append(f"| {row['metric'].replace('_', ' ')} | {row['value']} | {target} | {'✅' if row['met'] else '❌'} |")
+    if regressions is not None:
+        lines += ["", "## Against the baseline", ""]
+        lines += [f"- ❌ {r}" for r in regressions] or ["- ✅ no regression"]
     return "\n".join(lines) + "\n"
 
 
 def run_benchmark(client: Any, harness: str, target: str, limit: int | None, timeout_s: int, approve: bool,
-                  out: Path | None) -> dict:
+                  out: Path | None, parallel: int = 1, baseline: dict | None = None) -> dict:
     ideas = yaml.safe_load((HERE / "ideas.yaml").read_text())[: limit or None]
-    results = [run_idea(client, idea, harness, target, timeout_s, approve) for idea in ideas]
+    with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
+        results = list(pool.map(lambda idea: run_idea(client, idea, harness, target, timeout_s, approve), ideas))
     meta = {"when": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"), "harness": harness, "target": target}
     summary = summarise(results)
+    card = scorecard(summary, load_targets())
+    regressions = compare(summary, baseline["summary"]) if baseline else None
+    record = {"meta": meta, "summary": summary, "scorecard": card, "regressions": regressions, "results": results}
     if out:
         out.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
-        (out / f"benchmark-{stamp}.json").write_text(json.dumps({"meta": meta, "summary": summary,
-                                                                  "results": results}, indent=2))
-        (out / f"benchmark-{stamp}.md").write_text(report_markdown(meta, summary, results))
-    return {"meta": meta, "summary": summary, "results": results}
+        (out / f"benchmark-{stamp}.json").write_text(json.dumps(record, indent=2))
+        (out / f"benchmark-{stamp}.md").write_text(report_markdown(meta, summary, results, card, regressions))
+        with (out / "history.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"meta": meta, "summary": summary}) + "\n")
+    return record
 
 
 def main() -> None:
@@ -116,12 +179,26 @@ def main() -> None:
     p.add_argument("--timeout-min", type=int, default=120)
     p.add_argument("--approve", action="store_true", help="run at L2 and auto-approve (exercises the review path)")
     p.add_argument("--out", type=Path, default=HERE / "results")
+    p.add_argument("--parallel", type=int, default=1, help="ideas run at the same time")
+    p.add_argument("--compare", type=Path, default=None, help="baseline JSON; exit 1 on a regression")
+    p.add_argument("--save-baseline", action="store_true", help="write this run as the baseline for this harness")
+    p.add_argument("--strict", action="store_true", help="exit 1 when any scorecard target is missed")
     args = p.parse_args()
     headers = {"Authorization": f"Bearer {args.token}"} if args.token else {}
+    baseline = json.loads(args.compare.read_text()) if args.compare and args.compare.is_file() else None
     with httpx.Client(base_url=args.api, headers=headers, timeout=60) as client:
         result = run_benchmark(client, args.harness, args.target, args.limit, args.timeout_min * 60, args.approve,
-                               args.out)
-    print(json.dumps(result["summary"], indent=2))
+                               args.out, args.parallel, baseline)
+    print(json.dumps({"summary": result["summary"], "scorecard": result["scorecard"],
+                      "regressions": result["regressions"]}, indent=2))
+    if args.save_baseline:
+        target = HERE / f"baseline-{args.harness}.json"
+        target.write_text(json.dumps({"meta": result["meta"], "summary": result["summary"]}, indent=2))
+        print(f"baseline saved to {target}")
+    if result["regressions"]:
+        sys.exit(1)
+    if args.strict and not all(row["met"] for row in result["scorecard"]):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

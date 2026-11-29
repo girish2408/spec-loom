@@ -58,9 +58,19 @@ class WorkspaceError(ValueError):
 
 
 def workspace_root() -> Path:
-    root = get_settings().workspace_root
+    """This tenant's product folder (tenancy.py); the shared root for single-company installs."""
+    from .tenancy import scoped_root
+
+    root = scoped_root(get_settings().workspace_root)
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def sources_root() -> Path | None:
+    from .tenancy import scoped_root
+
+    root = get_settings().sources_root
+    return scoped_root(root) if root is not None else None
 
 
 def assert_isolated(path: Path) -> Path:
@@ -137,11 +147,12 @@ def resolve_source(source_path: str | None, git_url: str | None, slug: str) -> P
             shutil.rmtree(dest)
         clone(git_url, dest)
         return dest
-    settings = get_settings()
-    if settings.sources_root is None:
+    root = sources_root()
+    if root is None:
         raise WorkspaceError("Local folders need SPECLOOM_SOURCES set (see .env.example)")
-    path = (settings.sources_root / (source_path or "")).resolve()
-    if settings.sources_root not in path.parents and path != settings.sources_root:
+    root = root.resolve()
+    path = (root / (source_path or "")).resolve()
+    if root not in path.parents and path != root:
         raise WorkspaceError("Source folder must be inside the sources root")
     if not path.is_dir():
         raise WorkspaceError(f"Source folder not found: {source_path}")
@@ -183,7 +194,7 @@ def list_products() -> list[dict[str, str]]:
 
 
 def list_sources() -> list[str]:
-    root = get_settings().sources_root
+    root = sources_root()
     if root is None or not root.exists():
         return []
     return sorted(c.name for c in root.iterdir() if c.is_dir() and not c.name.startswith("."))
@@ -305,8 +316,8 @@ def head(product_dir: Path, ref: str = "HEAD") -> str:
 
 def diff_stat(product_dir: Path, base: str | None, ref: str) -> list[dict[str, str]]:
     if not base:
-        base = git(product_dir, "rev-list", "--max-parents=0", ref, check=False).stdout.strip().splitlines()[:1]
-        base = base[0] if base else ref
+        roots = git(product_dir, "rev-list", "--max-parents=0", ref, check=False).stdout.strip().splitlines()[:1]
+        base = roots[0] if roots else ref
     out = git(product_dir, "diff", "--numstat", f"{base}..{ref}", check=False).stdout
     rows = []
     for line in out.splitlines():

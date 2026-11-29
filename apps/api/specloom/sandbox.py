@@ -42,10 +42,24 @@ def deploy_env(cloud: dict) -> list[str]:
     return names + ["EXPO_TOKEN"]
 
 
-def scoped_env(names: list[str]) -> dict[str, str]:
+def scoped_env(names: list[str], tenant: str = "default") -> dict[str, str]:
+    """Values for exactly these names. A tenant's own keys (Settings → Keys) come first; another company never sees
+    them. Platform keys are used for a tenant only with SPECLOOM_TENANT_KEY_FALLBACK=1."""
     env: dict[str, str] = {}
+    own: dict[str, str] = {}
+    if tenant != "default":
+        from . import secrets_store
+
+        for name in names:
+            for candidate in (f"DEPLOY_{name}", name):
+                value = secrets_store.get(candidate, tenant)
+                if value:
+                    own[name] = value
+                    break
+        if os.environ.get("SPECLOOM_TENANT_KEY_FALLBACK") != "1":
+            return own
     for name in names:
-        value = os.environ.get(f"DEPLOY_{name}") or os.environ.get(name)
+        value = own.get(name) or os.environ.get(f"DEPLOY_{name}") or os.environ.get(name)
         if value:
             env[name] = value
     return env
@@ -174,15 +188,15 @@ class Sandbox:
     async def run(
         self, argv: list[str] | str, workdir: Path, env_names: list[str] | None = None,
         mounts: list[Mount] | None = None, timeout: int = 1800, on_line: OnLine | None = None,
-        label: str = "task", docker: DockerAccess | None = None,
+        label: str = "task", docker: DockerAccess | None = None, tenant: str = "default",
     ) -> tuple[int, str]:
         """Run a command (list, or a shell string) with only `env_names` exposed. Returns (exit code, output)."""
         mounts = list(mounts or [])
-        secret_env = scoped_env(env_names or [])
+        secret_env = scoped_env(env_names or [], tenant)
         groups: list[str] = []
         network = None
         if docker is not None:  # only deploy steps to 'This computer'
-            secret_env.update(scoped_env(docker.env_names))
+            secret_env.update(scoped_env(docker.env_names, tenant))
             mounts += docker.mounts
             groups = docker.groups
             network = docker.network
