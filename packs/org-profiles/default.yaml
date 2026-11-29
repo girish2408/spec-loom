@@ -9,6 +9,7 @@ approval_chain:
   gap_plan: { role: architect, required_at: [L1, L2] }
   release: { role: release-manager, required_at: [L1, L2] }
   promote: { role: release-manager, required_at: [L1, L2] }
+  change_request: { role: product-owner, required_at: [L1, L2] }   # approve a feature CR's scope before any code
   feature_merge: { role: tech-lead, required_at: [L1, L2] }
   bug_merge: { role: none, rule: "auto-merge when the full test suite passes" }
 standards:
@@ -24,6 +25,21 @@ models:
   allowed_harnesses: [simulated, claude_code, codex, generic]
   review_harness: codex                 # code review by a different model family than the builders (falls back if not ready)
   tiers: { frontier: architecture and threat model, standard: build, cheap: docs and summaries }
+governance:                             # governance.md: approved requirements are fixed; changes go as CRs
+  baseline_files:
+    - docs/spec/intake.md
+    - docs/spec/assumptions.md
+    - docs/spec/guardrails.md
+    - docs/spec/brd.md
+    - docs/spec/nfr.md
+    - docs/spec/prd.md
+    - docs/spec/ux.md
+    - docs/spec/architecture.md
+    - docs/spec/threat-model.md
+    - docs/spec/infra-plan.md
+lessons:
+  auto_activate: false                  # true = lessons apply to new projects without an architect's review
+  max_per_task: 8                       # most frequent first
 budgets:
   per_project_usd: 300
   per_change_usd: 50

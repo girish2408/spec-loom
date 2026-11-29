@@ -12,11 +12,18 @@ done_when:
   - Each MODIFIED item shows before and after.
   - Contract changes are backwards compatible, or the delta says why not and what clients must do.
   - Write "None." under a heading that has no changes, never leave it empty.
+  - For a feature, prd.md (and nfr.md if affected) already contain the change, with existing story ids unchanged and new ids continuing the numbering.
 ---
 
 ## Purpose
 The delta is the reviewable unit of a change: an approver reads it instead of the whole spec. When the change is
 merged, the finalize gate bumps the spec version and the delta becomes history.
+
+## Change control
+The requirements were baselined when they were approved (docs/spec/baseline.json). This change request is the only
+allowed way to change them. For a feature you also **apply** the delta to prd.md (and nfr.md if affected); when the
+change is released SpecLoom re-baselines those files under this CR id and records it in the ledger. For a bug, the
+requirements normally do not change — write "None." under each heading unless the bug shows the PRD itself is wrong.
 
 ## Steps
 1. For each affected area (PRD stories, API operations, schema tables, UX screens, NFRs) list what is added,

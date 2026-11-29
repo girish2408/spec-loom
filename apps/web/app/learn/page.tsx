@@ -12,6 +12,7 @@ const SECTIONS = [
   ["doors", "Choosing a door"],
   ["board", "Reading the live board"],
   ["approvals", "Approvals and autonomy"],
+  ["governance", "Change requests, ledger & lessons"],
   ["outputs", "Where your product goes"],
   ["harness", "Choosing an AI harness"],
   ["company", "Making it follow your company's rules"],
@@ -347,6 +348,35 @@ export default function Learn() {
             <p className="muted small" style={{ marginTop: "0.75rem" }}>
               Rejecting an approval fails that gate. Add a comment explaining why, fix the spec, then press Resume.
             </p>
+          </section>
+
+          <section id="governance" className="card">
+            <h2>Change requests, ledger &amp; lessons learnt</h2>
+            <ol>
+              <li>
+                <b>Requirements are fixed when you approve them.</b> Right after “Approve the specification”, SpecLoom
+                takes a <i>baseline</i> (<code>docs/spec/baseline.json</code>). If anyone edits a baselined file later
+                without a change request, the release is refused.
+              </li>
+              <li>
+                <b>Every change is a change request.</b> Use <i>✎ Raise change request</i> on a run page to record one
+                (CR-001, CR-002 …) without starting work, then <i>Implement</i> it from{" "}
+                <Link href="/governance">Ledger &amp; lessons</Link>. A feature CR is approved <i>before any code</i>,
+                then again at merge; a bug CR only needs green tests. When it ships, the requirements are re-baselined
+                under the CR number.
+              </li>
+              <li>
+                <b>The ledger records everything.</b> Baselines, CRs and their status, every approval decision with its
+                comment, lessons applied, releases with their URLs, rollbacks and destroys. It is append-only and
+                hash-chained, and each release writes it into the product as <code>docs/governance/ledger.md</code>.
+              </li>
+              <li>
+                <b>Lessons make the next project right first time.</b> When a check sends work back, a reviewer requests
+                changes, or a task&apos;s first attempt misses its checks, SpecLoom records a lesson. An architect
+                activates the good ones; from then on they are added to the matching task of every new project. The
+                wizard tells you how many will be applied before you launch.
+              </li>
+            </ol>
           </section>
 
           <section id="outputs" className="card">

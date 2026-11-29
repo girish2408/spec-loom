@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from .. import packs, workspace
+from .. import governance, packs, workspace
 from ..db import session_scope
 from ..harness import TaskEnvelope, get_harness
 from ..models import Approval, Event, Node, Project, Run
@@ -257,7 +257,7 @@ class RunManager:
             params={**(n["params"] or {}), "features": ctx["product"].get("features", [])},
             stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"],
             simulated=ctx["harness_id"] == "simulated", branch=ctx["branch"],
-            run_results={x.key: x.status for x in self._nodes(run_id)},
+            run_results={x.key: x.status for x in self._nodes(run_id)}, run_id=run_id,
         )
         try:
             result = await run_gate(n["check"] or "", gate_ctx, emit)
@@ -353,6 +353,10 @@ class RunManager:
                     problems = await verify_task(wt, n["owns"] or [], base_params, ctx["stack"], n["lane"],
                                                  simulated)
                 self._record_loops(run_id, key, loop_no)
+                if problems and loop_no == 1 and base_params.get("playbook") and not gate_feedback:
+                    await asyncio.to_thread(governance.raise_lesson, run_id, "task_loop",
+                                            f"task:{base_params['playbook']}", n["title"].split(" · ")[-1],
+                                            [base_params["playbook"]], "\n".join(problems))
                 if problems:
                     for p in problems[:5]:
                         await emit("warn", f"Check failed: {p[:400]}")
@@ -386,6 +390,23 @@ class RunManager:
         return self._nodes_status(run_id, key) != "running"
 
     def _start_fix_loop(self, run_id: int, origin_key: str, failure: str, who: str | None = None) -> str | None:
+        """Record a lesson for what went wrong (governance.md §4), then run the converge loop."""
+        self._lesson_from(run_id, origin_key, failure, "review" if who else "gate")
+        return self._converge(run_id, origin_key, failure, who)
+
+    def _lesson_from(self, run_id: int, origin_key: str, text: str, source: str) -> None:
+        with session_scope() as s:
+            nodes = {n.key: n for n in s.scalars(select(Node).where(Node.run_id == run_id))}
+            origin = nodes.get(origin_key)
+            if origin is None:
+                return
+            targets = [t for t in (origin.params or {}).get("fix_targets", []) if t in nodes]
+            playbooks = [(nodes[t].params or {}).get("playbook") for t in targets]
+            name = origin.check or ".".join(origin_key.split(".")[:2])  # a.promote.prod -> a.promote
+            title = origin.title
+        governance.raise_lesson(run_id, source, f"{source}:{name}", title, playbooks, text)
+
+    def _converge(self, run_id: int, origin_key: str, failure: str, who: str | None = None) -> str | None:
         """Converge loop (architecture.md §4.6). Also used when a reviewer requests changes (enterprise.md §6)."""
         with session_scope() as s:
             nodes = {n.key: n for n in s.scalars(select(Node).where(Node.run_id == run_id))}
@@ -511,6 +532,7 @@ class RunManager:
                     self._set_node(run_id, key, status="failed", finished_at=now(),
                                    summary=f"Changes requested by {who}, but no review loops left: {appr.comment}")
             else:
+                self._lesson_from(run_id, key, appr.comment or "Rejected", "review")
                 self._set_node(run_id, key, status="failed", finished_at=now(),
                                summary=f"Rejected by {who}{': ' + appr.comment if appr.comment else ''}")
 
@@ -624,6 +646,8 @@ class RunManager:
         emit_event(run_id, messages.get(status, status), "error" if status == "failed" else "info")
         if status in ("passed", "failed"):
             notify(f"run_{status}", messages[status], run_id)
+        if final and status in ("passed", "failed", "cancelled"):
+            governance.on_run_finished(run_id, status)
 
 
 manager = RunManager()

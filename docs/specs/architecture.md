@@ -103,6 +103,10 @@ Per-door graphs:
    (change door), `AD-*` (adopt door), `OP-*` (rollback, destroy). Placeholders: `{{lane}}`, `{{scope}}`, `{{verb}}`,
    `{{environment}}`, `{{cloud}}`, `{{region}}`, `{{change_id}}`, `{{product}}`.
 
+9. **Governance.** Requirements baseline (`g.req_baseline`, `g.baseline_intact`, finalize drift check), change
+   requests (`a.cr`), the per-product ledger and the lessons-learnt library are specified in
+   [governance.md](governance.md). Lessons are matched to tasks by playbook id in `apply_playbooks()`.
+
 ## 5. Harness Adapter interface
 ```python
 class HarnessAdapter(Protocol):

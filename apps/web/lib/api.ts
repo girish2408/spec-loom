@@ -255,3 +255,53 @@ export function streamEvents(path: string, onEvent: (data: string) => void): () 
   })();
   return () => controller.abort();
 }
+
+// ---- governance (docs/specs/governance.md)
+export type LedgerRow = {
+  seq: number;
+  ref: string;
+  kind: string;
+  title: string;
+  status: string | null;
+  detail: Record<string, unknown>;
+  actor: string;
+  run_id: number | null;
+  created_at: string;
+  hash: string;
+};
+export type ChangeRequest = {
+  ref: string;
+  title: string;
+  status: string;
+  detail: { change_type?: string; description?: string };
+  raised_by: string;
+  raised_at: string;
+  run_id?: number | null;
+  history: { status: string; actor: string; at: string }[];
+};
+export type Ledger = {
+  product: string;
+  verify: { ok: boolean; entries: number; broken_at: number | null };
+  entries: LedgerRow[];
+  change_requests: ChangeRequest[];
+};
+export type GovProduct = { product: string; name: string; entries: number; open_change_requests: number; last_at?: string };
+export type LessonRow = {
+  id: number;
+  ref: string;
+  org_profile: string;
+  source: string;
+  title: string;
+  guidance: string;
+  evidence: { run_id?: number; product?: string; at?: string; text?: string }[];
+  playbooks: string[];
+  scope: Record<string, string>;
+  status: "proposed" | "active" | "retired";
+  occurrences: number;
+  times_applied: number;
+  recurrences: number;
+  origin_product: string;
+  decided_by: string | null;
+  created_at: string;
+  updated_at: string;
+};

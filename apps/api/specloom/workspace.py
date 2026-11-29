@@ -6,6 +6,7 @@ import asyncio
 import os
 import shutil
 import subprocess
+import weakref
 from pathlib import Path
 
 from .config import get_settings
@@ -18,7 +19,16 @@ _GIT_ENV = {
     "GIT_TERMINAL_PROMPT": "0",
 }
 
-_commit_lock = asyncio.Lock()
+_commit_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+def _commit_lock() -> asyncio.Lock:
+    """One commit/merge lock per event loop (the worker has one; tests create several)."""
+    loop = asyncio.get_running_loop()
+    lock = _commit_locks.get(loop)
+    if lock is None:
+        lock = _commit_locks[loop] = asyncio.Lock()
+    return lock
 
 PRODUCT_GITIGNORE = """node_modules/
 .venv/
@@ -147,7 +157,7 @@ def create_branch(path: Path, branch: str) -> None:
 
 async def commit_paths(path: Path, globs: list[str], message: str) -> bool:
     """Commit only the files a task owns. Serialized because tasks share one working copy in v0.1."""
-    async with _commit_lock:
+    async with _commit_lock():
         return await asyncio.to_thread(_commit_sync, path, globs, message)
 
 
@@ -273,7 +283,7 @@ async def finish_task(product_dir: Path, wt: Path, branch: str, target: str, own
     """Commit owned paths in the worktree and merge into `target` under the merge lock.
 
     Returns (merged_something, dropped_files, conflicts)."""
-    async with _commit_lock:
+    async with _commit_lock():
         committed, dropped = await asyncio.to_thread(commit_worktree, wt, owns, message)
         if not committed:
             return False, dropped, []

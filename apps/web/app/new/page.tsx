@@ -7,6 +7,8 @@ import { api, ApiError, Meta, Packs } from "@/lib/api";
 
 type Door = "new" | "change" | "adopt";
 type Question = { topic: string; question: string; assumption: string };
+type LessonHint = { ref: string; title: string; playbooks: string[] };
+type OpenCr = { ref: string; title: string; status: string; detail: { change_type?: string; description?: string } };
 
 const DOORS: { id: Door; icon: string; title: string; text: string }[] = [
   { id: "new", icon: "💡", title: "New idea", text: "Build a new product from a description." },
@@ -62,6 +64,35 @@ export default function NewProject() {
   const [sourceMode, setSourceMode] = useState<"folder" | "git">("folder");
   const [sourcePath, setSourcePath] = useState("");
   const [sourceGit, setSourceGit] = useState("");
+  const [crRef, setCrRef] = useState("");
+  const [openCrs, setOpenCrs] = useState<OpenCr[]>([]);
+  const [lessons, setLessons] = useState<LessonHint[]>([]);
+
+  useEffect(() => {
+    // deep link from the Governance page: /new?door=change&target=<product>&cr=CR-002
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("door") === "change") setDoor("change");
+    if (q.get("target")) setTarget(q.get("target") || "");
+    if (q.get("cr")) setCrRef(q.get("cr") || "");
+  }, []);
+
+  useEffect(() => {
+    if (door !== "change" || targetMode !== "workspace" || !target) {
+      setOpenCrs([]);
+      return;
+    }
+    api<{ change_requests: OpenCr[] }>(`/governance/ledger?product=${encodeURIComponent(target)}`)
+      .then((l) => setOpenCrs(l.change_requests.filter((c) => ["proposed", "failed", "cancelled"].includes(c.status))))
+      .catch(() => setOpenCrs([]));
+  }, [door, target, targetMode]);
+
+  useEffect(() => {
+    const cr = openCrs.find((c) => c.ref === crRef);
+    if (!cr) return;
+    setName((n) => n || cr.title);
+    setDescription((d) => d || cr.detail.description || "");
+    if (cr.detail.change_type === "bug" || cr.detail.change_type === "feature") setChangeType(cr.detail.change_type);
+  }, [crRef, openCrs]);
 
   useEffect(() => {
     Promise.all([api<Meta>("/meta"), api<Packs>("/packs"), api<{ products: typeof products; sources: string[] }>("/workspace")])
@@ -103,7 +134,7 @@ export default function NewProject() {
     guidelines_text: guidelines,
     guidelines_name: guidelinesName,
     ...(door === "change"
-      ? { target_product: target.trim(), change_type: changeType, affected_lanes: lanes }
+      ? { target_product: target.trim(), change_type: changeType, affected_lanes: lanes, cr_ref: crRef || null }
       : {}),
     ...(door === "adopt"
       ? sourceMode === "folder"
@@ -116,8 +147,9 @@ export default function NewProject() {
     setError(null);
     setBusy(true);
     try {
-      const res = await api<{ questions: Question[] }>("/intake/review", { method: "POST", body: JSON.stringify(payload()) });
+      const res = await api<{ questions: Question[]; lessons?: LessonHint[] }>("/intake/review", { method: "POST", body: JSON.stringify(payload()) });
       setQuestions(res.questions);
+      setLessons(res.lessons || []);
       setStep(3);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
@@ -258,6 +290,21 @@ export default function NewProject() {
                     <small className="muted">No products yet. Build one with “New idea” first, or use a Git URL.</small>
                   )}
                 </div>
+                <label className="field">
+                  <span>Change request</span>
+                  <select value={crRef} onChange={(e) => setCrRef(e.target.value)}>
+                    <option value="">Open a new change request (next CR number)</option>
+                    {openCrs.map((c) => (
+                      <option key={c.ref} value={c.ref}>
+                        {c.ref} · {c.title} ({c.status})
+                      </option>
+                    ))}
+                  </select>
+                  <small className="muted">
+                    Approved requirements are fixed. Every change is a numbered CR in the product&apos;s ledger; pick one
+                    that was raised earlier, or a new one is opened for you.
+                  </small>
+                </label>
                 <div className="choices">
                   <button className={`choice ${changeType === "bug" ? "on" : ""}`} onClick={() => setChangeType("bug")}>
                     <b>🐞 Bug</b>
@@ -265,7 +312,7 @@ export default function NewProject() {
                   </button>
                   <button className={`choice ${changeType === "feature" ? "on" : ""}`} onClick={() => setChangeType("feature")}>
                     <b>✨ Feature</b>
-                    Needs the approver from the Org Profile
+                    CR approval before any code, then merge approval
                   </button>
                 </div>
               </>
@@ -523,6 +570,22 @@ export default function NewProject() {
                 <div className="small">Default if unanswered: {q.assumption}</div>
               </div>
             ))}
+            <h2 style={{ marginTop: "0.75rem" }}>Lessons from earlier projects: {lessons.length}</h2>
+            {lessons.length === 0 ? (
+              <p className="small muted">
+                None active yet. Problems this run hits become proposed lessons on the{" "}
+                <Link href="/governance">Governance</Link> page.
+              </p>
+            ) : (
+              <ul className="small" style={{ margin: 0, paddingLeft: "1.1rem" }}>
+                {lessons.slice(0, 8).map((l) => (
+                  <li key={l.ref}>
+                    <b>{l.ref}</b> {l.title} <span className="muted">→ {l.playbooks.join(", ")}</span>
+                  </li>
+                ))}
+                {lessons.length > 8 && <li className="muted">… and {lessons.length - 8} more</li>}
+              </ul>
+            )}
           </div>
           <div className="row" style={{ gridColumn: "1 / -1" }}>
             <button className="btn" onClick={() => setStep(2)}>

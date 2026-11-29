@@ -92,6 +92,14 @@ def _approval(key: str, title: str, wave: int, deps: list[str], org: dict, gate:
     )
 
 
+def _baseline_gate(deps: list[str], org: dict[str, Any]) -> NodeSpec:
+    """Approved requirements become fixed; later changes must come as change requests (governance.md §1)."""
+    from ..governance import baseline_files
+
+    return _gate("g.req_baseline", "Requirements baseline v1.0 (changes now need a CR)", 1, deps,
+                 "requirements_baseline", files=baseline_files(org), version="1.0")
+
+
 def _gate(key: str, title: str, wave: int, deps: list[str], check: str, **params: Any) -> NodeSpec:
     return NodeSpec(
         key=key, title=title, wave=wave, lane="governance", role="gate", handler="gate",
@@ -383,19 +391,20 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
                    required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"],
                    fix_targets=w1, max_loops=FIX_LOOPS))
     n.append(_approval("a.analyze", "Approve the specification", 1, ["g.analyze"], org, "analyze", a, fix=w1))
+    n.append(_baseline_gate(["a.analyze"], org))
 
     # ---- Contracts (W2, parallel)
     w2 = [
-        _agent("T08", "t08.api", "API contract (OpenAPI 3.1)", 2, "application", "api-engineer", ["a.analyze"],
+        _agent("T08", "t08.api", "API contract (OpenAPI 3.1)", 2, "application", "api-engineer", ["g.req_baseline"],
                [f"{SPEC}/contracts/openapi.yaml"], "Write the complete OpenAPI 3.1 contract covering every user story."),
-        _agent("T09", "t09.data", "Data schema + migrations plan", 2, "application", "data-engineer", ["a.analyze"],
+        _agent("T09", "t09.data", "Data schema + migrations plan", 2, "application", "data-engineer", ["g.req_baseline"],
                [f"{SPEC}/contracts/schema.sql"], "Write the relational schema with keys, indexes and constraints."),
         _agent("T11", "t11.iac", f"Infra as code for {env['cloud']['name']} + CI", 2, "infrastructure", "devops-engineer",
-               ["a.analyze"], lane_owns(stack, "infra"), _iac_instructions(intake, env)),
+               ["g.req_baseline"], lane_owns(stack, "infra"), _iac_instructions(intake, env)),
     ]
     if has_ui:
         w2.append(_agent("T10", "t10.tokens", "Design tokens + component list", 2, "design", "ux-designer",
-                         ["a.analyze"], [f"{SPEC}/contracts/design-tokens.json"],
+                         ["g.req_baseline"], [f"{SPEC}/contracts/design-tokens.json"],
                          "Write design tokens (colour, type, spacing, radius) and the component list."))
     n.extend(w2)
     n.append(_gate("g.freeze", "Contract freeze v1.0", 2, [c.key for c in w2], "contract_freeze",
@@ -446,25 +455,36 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
 
 
 def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str, env: dict[str, Any]) -> list[NodeSpec]:
+    """Door B: every change is a change request (governance.md §2) against the fixed requirements baseline."""
     a = intake.autonomy
     lanes = intake.affected_lanes or build_lanes(intake, stack)
     is_bug = intake.change_type == "bug"
+    cr = intake.cr_ref or change_id.upper()
     n: list[NodeSpec] = []
+    n.append(_gate("g.baseline_intact", "Requirements still match the baseline", 0, [], "baseline_intact"))
     first = "w0.reproduce" if is_bug else "w0.clarify"
     if is_bug:
-        n.append(NodeSpec("w0.reproduce", "Reproduce with a failing test", 0, "qa", "qa", "agent", [],
-                          ["tests/regression/**"], "Write a regression test that fails because of this bug."))
+        n.append(NodeSpec("w0.reproduce", f"{cr} · Reproduce with a failing test", 0, "qa", "qa", "agent",
+                          ["g.baseline_intact"], ["tests/regression/**"],
+                          "Write a regression test that fails because of this bug."))
     else:
-        n.append(NodeSpec("w0.clarify", "Clarify the feature request", 0, "product", "analyst", "agent", [],
-                          [f"{SPEC}/changes/{change_id}-intake.md"], "Clarify the request and list assumptions.",
-                          tier="cheap"))
-    n.append(NodeSpec("w1.delta", "Spec delta", 1, "product", "pm", "agent", [first],
-                      [f"{SPEC}/changes/{change_id}.md"],
-                      "Write the spec delta: what changes in the PRD, contracts and stories (ADDED/MODIFIED/REMOVED)."))
-    n.append(NodeSpec("w1.impact", "Impact analysis", 1, "architecture", "architect", "agent", [first],
+        n.append(NodeSpec("w0.clarify", f"{cr} · Clarify the feature request", 0, "product", "analyst", "agent",
+                          ["g.baseline_intact"], [f"{SPEC}/changes/{change_id}-intake.md"],
+                          "Clarify the request and list assumptions.", tier="cheap"))
+    delta_owns = [f"{SPEC}/changes/{change_id}.md"] + ([] if is_bug else [f"{SPEC}/prd.md", f"{SPEC}/nfr.md"])
+    n.append(NodeSpec("w1.delta", f"{cr} · Spec delta", 1, "product", "pm", "agent", [first], delta_owns,
+                      "Write the spec delta: what changes in the PRD, contracts and stories (ADDED/MODIFIED/REMOVED)"
+                      + ("." if is_bug else ", then apply it to prd.md (and nfr.md if affected), keeping every "
+                                            "existing story id.")))
+    n.append(NodeSpec("w1.impact", f"{cr} · Impact analysis", 1, "architecture", "architect", "agent", [first],
                       [f"{SPEC}/changes/{change_id}-impact.md"],
                       "List the files, contracts and lanes this change touches and the tests that must be re-run."))
-    builds = _build_nodes(lanes, intake, stack, ["w1.delta", "w1.impact"], 3, "Fix" if is_bug else "Implement", "w3")
+    build_deps = ["w1.delta", "w1.impact"]
+    if not is_bug:  # change control: scope is approved before any code is written
+        n.append(_approval("a.cr", f"Approve change request {cr} (delta + impact)", 1, build_deps, org,
+                           "change_request", a, fix=build_deps))
+        build_deps = ["a.cr"]
+    builds = _build_nodes(lanes, intake, stack, build_deps, 3, "Fix" if is_bug else "Implement", "w3")
     n.extend(builds)
     keys = [b.key for b in builds]
     n.append(_gate("g.tests", "Full test suite (regression included)", 4, keys, "test_suite",
@@ -476,7 +496,7 @@ def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str, env: d
         merge_deps = ["a.merge"]
     n.append(_gate("g.merge", "Auto-merge when all tests pass" if is_bug else "Merge to main", 5, merge_deps, "merge"))
     last = _release_tail(n, ["g.merge"], intake, stack, org, env, keys, numbered=False, perf=False, provision=False)
-    n.append(_gate("g.done", "Bump spec version", 6, [last], "finalize", bump=True))
+    n.append(_gate("g.done", f"Re-baseline + bump spec version ({cr})", 6, [last], "finalize", bump=True, cr=cr))
     return n
 
 
@@ -515,7 +535,8 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) ->
                    fix_targets=[*[r.key for r in reverse], "w1.gap"], max_loops=FIX_LOOPS))
     n.append(_approval("a.gap", "Approve migration plan", 1, ["g.analyze"], org, "gap_plan", a,
                        fix=[*[r.key for r in reverse], "w1.gap"]))
-    n.append(_gate("g.freeze", "Contract freeze v1.0", 2, ["a.gap"], "contract_freeze",
+    n.append(_baseline_gate(["a.gap"], org))
+    n.append(_gate("g.freeze", "Contract freeze v1.0", 2, ["g.req_baseline"], "contract_freeze",
                    required_files=[f"{SPEC}/contracts/openapi.yaml"]))
     builds = _build_nodes(lanes, intake, stack, ["g.freeze"], 3, "Migrate", "w3")
     builds.append(NodeSpec("w3.infra", f"Infra as code for {env['cloud']['name']} + CI", 3, "infra", "devops", "agent",
@@ -540,6 +561,7 @@ def _graph_adopt(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) ->
 def compile_graph(
     intake: Intake, stack: dict[str, Any], org: dict[str, Any], change_id: str = "c1",
     guardrails: dict[str, Any] | None = None, cloud: dict[str, Any] | None = None,
+    lessons: list[dict[str, Any]] | None = None,
 ) -> list[NodeSpec]:
     from ..intake import slugify
 
@@ -555,7 +577,7 @@ def compile_graph(
     else:
         nodes = _graph_adopt(intake, stack, org, env)
     apply_playbooks(nodes, org, {"product": intake.name, "change_id": change_id, "cloud": env["cloud"]["name"],
-                                 "region": _region(intake, env)})
+                                 "region": _region(intake, env)}, lessons)
     if intake.autonomy == "L0":
         nodes = _signoff_every_task(nodes)
     attach_review_guides(nodes, org)
@@ -634,7 +656,8 @@ def playbook_id(node: NodeSpec) -> str | None:
     return None
 
 
-def apply_playbooks(nodes: list[NodeSpec], org: dict[str, Any] | None, values: dict[str, str]) -> None:
+def apply_playbooks(nodes: list[NodeSpec], org: dict[str, Any] | None, values: dict[str, str],
+                    lessons: list[dict[str, Any]] | None = None) -> None:
     """Replace each agent's one-line instructions with its playbook. The one-liner stays as 'This run' context."""
     from .. import playbooks
 
@@ -660,6 +683,20 @@ def apply_playbooks(nodes: list[NodeSpec], org: dict[str, Any] | None, values: d
         if out.sections:
             node.params["sections"] = {**(node.params.get("sections") or {}), **out.sections}
         node.params.update({"playbook": doc.id, "playbook_source": doc.source, "done_when": out.done_when})
+        _apply_lessons(node, doc.id, lessons or [], org)
+
+
+def _apply_lessons(node: NodeSpec, playbook: str, lessons: list[dict[str, Any]], org: dict[str, Any] | None) -> None:
+    """Active lessons from earlier projects that concern this playbook (governance.md §4.3)."""
+    limit = int(((org or {}).get("lessons") or {}).get("max_per_task", 8))
+    fitting = [x for x in lessons if playbook in (x.get("playbooks") or [])][:limit]
+    if not fitting:
+        return
+    lines = "\n".join(f"- **{x['ref']}** (seen {x['occurrences']}×): {x['guidance']}" for x in fitting)
+    node.instructions += ("\n\n## Lessons from earlier projects (do not repeat these)\nEach of these went wrong in an "
+                          "earlier project and cost a loop or a review round. Build them in from the start; if one "
+                          "does not apply to this product, say so in your summary.\n" + lines)
+    node.params["lessons"] = [x["ref"] for x in fitting]
 
 
 def attach_review_guides(nodes: list[NodeSpec], org: dict[str, Any] | None) -> None:

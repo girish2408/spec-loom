@@ -31,6 +31,8 @@ Everything is driven from a web portal. Users never need a terminal.
 | Locked into one AI vendor | **Harness Adapter Layer** — swap the coding agent per task |
 | Vibe-coded MVPs are not enterprise-ready | **Adopt mode** — reverse-spec the app, lock behaviour with tests, migrate it to the company standard stack |
 | Generated code is tangled with the tool | **Output isolation** — every product is its own Git repo with zero SpecLoom code in it |
+| Scope creeps after sign-off; teams repeat the same mistakes | **Governance** — approved requirements are baselined; every change is a numbered CR; every decision goes in a hash-chained ledger; every loop and review comment becomes a lesson applied to future projects ([governance.md](docs/specs/governance.md)) |
+| Instructions are hidden in code | **Playbooks** — every task, document template, role and review checklist is markdown in `packs/` |
 
 ## Idea in → live product out
 
@@ -150,6 +152,7 @@ spec-loom/
 | M5 | Cloud packs (local, Railway, Azure, AWS, GCP), deploy + live verification | ✅ v0.2 (untested against real clouds) |
 | M6 | Per-task sandboxes, worker split, worktrees, durable resume | ✅ v0.3 |
 | M7 | SSO/roles, audit chain, reviews with request-changes, environments, rollback/destroy, metrics, benchmark | ✅ v0.3 |
+| M7b | Markdown playbooks; requirements baseline, change requests, product ledger, lessons-learnt library | ✅ v0.4 |
 | M8 | Real-cloud benchmark results, hosted control plane + customer-side workers, Jira/ServiceNow, multi-tenant | 🔜 |
 
 ## Security

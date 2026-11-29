@@ -35,6 +35,7 @@ class GateContext:
     simulated: bool
     branch: str | None
     run_results: dict[str, str]  # node key -> status
+    run_id: int | None = None
 
 
 @dataclass
@@ -218,6 +219,8 @@ async def _certify(ctx: GateContext, emit: Emit) -> GateResult:
 
 
 async def _finalize(ctx: GateContext, emit: Emit) -> GateResult:
+    from .. import governance
+
     version_file = ctx.product_dir / SPEC / "VERSION"
     current = version_file.read_text("utf-8").strip() if version_file.exists() else "0.0.0"
     if ctx.params.get("bump"):
@@ -225,12 +228,63 @@ async def _finalize(ctx: GateContext, emit: Emit) -> GateResult:
         new = f"{major}.{minor + 1}.0" if (major, minor) != (0, 0) else "1.0.0"
     else:
         new = ctx.params.get("version", current)
+    cr = ctx.params.get("cr")
+    drift = await asyncio.to_thread(governance.baseline_drift, ctx.product_dir)
+    if ctx.params.get("bump"):  # a change request: re-baseline what the CR changed (governance.md §1.5)
+        files = governance.baseline_files(ctx.org)
+        await asyncio.to_thread(governance.write_baseline, ctx.product_dir, new, files, cr, drift)
+        governance.append(ctx.product_dir, "baseline", f"Requirements baseline v{new}" + (f" ({cr})" if cr else ""),
+                          ref=f"BL-{new}", run_id=ctx.run_id, detail={"change_request": cr, "changed": drift})
+    elif drift:
+        return GateResult(False, "Requirements changed after the baseline without a change request: "
+                                 + ", ".join(drift) + ". Raise a change request instead.")
     version_file.parent.mkdir(parents=True, exist_ok=True)
     version_file.write_text(new + "\n", encoding="utf-8")
+    urls = {}
+    for out in sorted((ctx.product_dir / "deploy").glob("*/outputs.json")):
+        data = read_outputs(ctx.product_dir, out.parent.name) or {}
+        urls[out.parent.name] = {k: data.get(k) for k in ("web_url", "api_url", "release") if data.get(k)}
+    governance.append(ctx.product_dir, "release", f"Release v{new}" + (f" for {cr}" if cr else ""),
+                      ref=f"REL-{new}", status="released", run_id=ctx.run_id,
+                      detail={"version": new, "environments": urls, "change_request": cr})
+    if cr:
+        governance.cr_status(ctx.product_dir, cr, "delivered", run_id=ctx.run_id, note=f"released in v{new}")
+    await asyncio.to_thread(governance.export_to_product, ctx.product_dir, ctx.run_id)
     await workspace.commit_paths(ctx.product_dir, ["**"], f"release: spec v{new}")
     await asyncio.to_thread(workspace.git, ctx.product_dir, "tag", "-f", f"v{new}")
-    await emit("info", f"Product at spec v{new}, tagged v{new}")
+    await emit("info", f"Product at spec v{new}, tagged v{new}; ledger and lessons learnt written to docs/governance/")
     return GateResult(True, f"Released spec v{new}")
+
+
+async def _requirements_baseline(ctx: GateContext, emit: Emit) -> GateResult:
+    """Freeze the approved requirements (governance.md §1): later changes must come as change requests."""
+    from .. import governance
+
+    files = [f for f in ctx.params.get("files", governance.DEFAULT_BASELINE) if _non_empty(ctx.product_dir / f)]
+    if not files:
+        return GateResult(False, "Nothing to baseline: no approved requirement files found")
+    version = str(ctx.params.get("version", "1.0"))
+    await asyncio.to_thread(governance.write_baseline, ctx.product_dir, version, files)
+    await workspace.commit_paths(ctx.product_dir, [governance.BASELINE_FILE], f"spec: requirements baseline v{version}")
+    governance.append(ctx.product_dir, "baseline", f"Requirements baseline v{version}", ref=f"BL-{version}",
+                      run_id=ctx.run_id, detail={"files": files})
+    await emit("info", f"Requirements baselined (v{version}, {len(files)} files). From now on changes go as change "
+                       "requests.")
+    return GateResult(True, f"Requirements baseline v{version}: {len(files)} files fixed")
+
+
+async def _baseline_intact(ctx: GateContext, emit: Emit) -> GateResult:
+    from .. import governance
+
+    base = await asyncio.to_thread(governance.read_baseline, ctx.product_dir)
+    if base is None:
+        await emit("warn", "This product has no requirements baseline yet; this change request will create one")
+        return GateResult(True, "No baseline yet (created when this change is released)")
+    drift = await asyncio.to_thread(governance.baseline_drift, ctx.product_dir)
+    if drift:
+        return GateResult(False, f"Baselined requirements were edited outside a change request: {', '.join(drift)}. "
+                                 "Revert them, or describe the edit in this change request and restore the files.")
+    return GateResult(True, f"Requirements match baseline v{base.get('version')}")
 
 
 async def _review_verdict(ctx: GateContext, emit: Emit) -> GateResult:
@@ -554,4 +608,6 @@ _GATES = {
     "infra_gone": _infra_gone,
     "perf": _perf,
     "finalize": _finalize,
+    "requirements_baseline": _requirements_baseline,
+    "baseline_intact": _baseline_intact,
 }
