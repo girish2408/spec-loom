@@ -1,6 +1,6 @@
 # SpecLoom task sandbox: every agent task and every gate command runs in a throw-away container of this image.
 # It holds tools only — never credentials. The worker passes each task only the env vars its role needs.
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 
 ARG INSTALL_AZURE_CLI=false
 ARG INSTALL_AWS_CLI=false
