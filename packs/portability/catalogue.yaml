@@ -1,0 +1,124 @@
+# Portability catalogue (docs/specs/portability.md)
+#
+# Used when the cloud is decided later: the product is built only from building blocks that every candidate cloud
+# offers as a managed service, and runs on this computer with the "now" column. Cloud-specific code is allowed only
+# in adapter folders (adapter_paths); the portability gate scans everything else for cloud SDKs (sdk_patterns).
+# Companies can copy this file into their own packs and edit services, adapters and patterns.
+
+capabilities:
+  - id: relational-db
+    need: Relational database
+    now: PostgreSQL 16 (container)
+    rule: Plain PostgreSQL features only; no vendor extensions. Connection string from DATABASE_URL.
+    adapter: false
+    clouds:
+      azure: Azure Database for PostgreSQL (flexible server)
+      aws: Amazon RDS for PostgreSQL
+      gcp: Cloud SQL for PostgreSQL
+      railway: Railway PostgreSQL
+  - id: cache
+    need: Cache and short-lived data
+    now: Redis 7 (container)
+    rule: Standard Redis commands only. URL from REDIS_URL.
+    adapter: false
+    clouds:
+      azure: Azure Cache for Redis
+      aws: Amazon ElastiCache for Redis
+      gcp: Memorystore for Redis
+      railway: Railway Redis
+  - id: object-storage
+    need: Files (images, documents, exports)
+    now: MinIO (S3-compatible container)
+    rule: Code calls a FileStore interface (put, get, signed_url, delete). The local adapter talks S3 API to MinIO.
+    adapter: true
+    clouds:
+      azure: Azure Blob Storage
+      aws: Amazon S3
+      gcp: Cloud Storage
+      railway: S3-compatible bucket (Railway volume or external)
+  - id: compute
+    need: Run the web app, API and workers
+    now: Docker Compose services
+    rule: Stateless containers, one process each, config from environment variables, health endpoint, logs to stdout.
+    adapter: false
+    clouds:
+      azure: Azure Container Apps
+      aws: Amazon ECS on Fargate
+      gcp: Cloud Run
+      railway: Railway services
+  - id: background-jobs
+    need: Queues and background jobs
+    now: Redis-backed queue (e.g. RQ / BullMQ) or a jobs table in PostgreSQL
+    rule: Code calls a JobQueue interface (enqueue, consume). No cloud queue SDK outside adapters.
+    adapter: true
+    clouds:
+      azure: Azure Service Bus (or keep Redis)
+      aws: Amazon SQS (or keep Redis)
+      gcp: Pub/Sub (or keep Redis)
+      railway: Redis queue
+  - id: secrets
+    need: Secrets and configuration
+    now: .env file (never committed) read as environment variables
+    rule: The app only reads environment variables; the platform injects them from its vault.
+    adapter: false
+    clouds:
+      azure: Azure Key Vault references
+      aws: AWS Secrets Manager
+      gcp: Secret Manager
+      railway: Railway variables
+  - id: identity
+    need: Sign-in and roles
+    now: Keycloak (OIDC container) or the app's own email + password
+    rule: Standard OpenID Connect only (issuer URL, client id, JWT validation); roles from token claims.
+    adapter: false
+    clouds:
+      azure: Microsoft Entra ID
+      aws: Amazon Cognito
+      gcp: Identity Platform
+      railway: Keycloak service or an external OIDC provider
+  - id: email-messaging
+    need: Email, SMS, WhatsApp
+    now: Mailpit (fake SMTP) and a fake messaging provider that logs messages
+    rule: Code calls a Notifier interface; providers are adapters chosen by configuration.
+    adapter: true
+    clouds:
+      azure: Azure Communication Services
+      aws: Amazon SES / SNS
+      gcp: SMTP relay / third-party provider
+      railway: SMTP / third-party provider
+  - id: observability
+    need: Logs, metrics, traces
+    now: OpenTelemetry SDK; console exporter (optionally Jaeger container)
+    rule: OpenTelemetry only, exporter set by OTEL_EXPORTER_OTLP_ENDPOINT. No vendor agent in code.
+    adapter: false
+    clouds:
+      azure: Azure Monitor (OTLP)
+      aws: CloudWatch / X-Ray (OTLP via ADOT)
+      gcp: Cloud Monitoring / Trace (OTLP)
+      railway: Railway logs + any OTLP backend
+  - id: ingress
+    need: HTTPS entry point and routing
+    now: A reverse proxy container (Caddy or Nginx) or direct ports
+    rule: The app trusts X-Forwarded-* headers and serves plain HTTP behind the platform's TLS.
+    adapter: false
+    clouds:
+      azure: Container Apps ingress / Front Door
+      aws: Application Load Balancer / CloudFront
+      gcp: Cloud Run ingress / Cloud Load Balancing
+      railway: Railway public domain
+
+# Never use these while the cloud is undecided (they have no equivalent on the other candidates).
+proprietary_examples:
+  azure: [Cosmos DB, Azure Functions-specific bindings, Durable Functions]
+  aws: [DynamoDB, Lambda-specific handlers, Step Functions, AppSync]
+  gcp: [Firestore, Cloud Functions-specific triggers, Spanner]
+
+# Cloud-specific code lives only here (and in infra/, which is cloud-specific by nature).
+adapter_paths: ["**/adapters/**", "infra/**", "deploy/**", ".github/**"]
+
+# Import patterns that reveal cloud-specific code. Checked in source files outside adapter_paths.
+sdk_patterns:
+  aws: ['\bimport\s+boto3\b', '\bfrom\s+boto3\b', '\bimport\s+botocore\b', '["'']@aws-sdk/', '["'']aws-sdk["'']', '\bAmazon\.\w+', 'software\.amazon\.awssdk']
+  azure: ['\bfrom\s+azure\.', '\bimport\s+azure\.', '["'']@azure/', '\busing\s+Azure\.', 'com\.azure\.']
+  gcp: ['\bfrom\s+google\.cloud\b', '\bimport\s+google\.cloud\b', '["'']@google-cloud/', '["'']firebase-admin', '\busing\s+Google\.Cloud\.', 'com\.google\.cloud\.']
+source_extensions: [.py, .ts, .tsx, .js, .jsx, .mjs, .cjs, .cs, .java, .kt, .go]

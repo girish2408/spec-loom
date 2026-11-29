@@ -39,3 +39,7 @@ exactly this list.
 - A service the guardrails forbid, even "just for staging".
 - Production and staging sharing one database.
 - No cost estimate: the release approver needs it.
+
+## When the cloud is decided later
+Plan the resources in cloud-neutral terms (the catalogue's "Use now" column), then add `## Cloud comparison`:
+the same resources mapped to each candidate cloud, with a monthly cost per environment for each.

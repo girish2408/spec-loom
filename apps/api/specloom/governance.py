@@ -199,6 +199,18 @@ def cr_status(product_path: str | Path, ref: str, status: str, actor: str = "sys
            detail={"note": note} if note else {})
 
 
+def cloud_status(product_path: str | Path) -> dict[str, Any]:
+    """Latest cloud decision recorded in the ledger (portability.md §1): deferred with candidates, or decided."""
+    status: dict[str, Any] = {"deferred": False, "candidates": [], "cloud": None}
+    for e in entries(product_path):
+        detail = e["detail"] or {}
+        if e["kind"] == "decision" and detail.get("cloud_decision") == "deferred":
+            status = {"deferred": True, "candidates": detail.get("candidates", []), "cloud": None}
+        elif e["kind"] == "decision" and detail.get("cloud_decision") == "decided":
+            status = {"deferred": False, "candidates": [], "cloud": detail.get("cloud")}
+    return status
+
+
 def _run_info(run_id: int) -> dict[str, Any] | None:
     with session_scope() as s:
         run = s.get(Run, run_id)

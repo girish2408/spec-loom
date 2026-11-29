@@ -32,6 +32,7 @@ Everything is driven from a web portal. Users never need a terminal.
 | Vibe-coded MVPs are not enterprise-ready | **Adopt mode** — reverse-spec the app, lock behaviour with tests, migrate it to the company standard stack |
 | Generated code is tangled with the tool | **Output isolation** — every product is its own Git repo with zero SpecLoom code in it |
 | Scope creeps after sign-off; teams repeat the same mistakes | **Governance** — approved requirements are baselined; every change is a numbered CR; every decision goes in a hash-chained ledger; every loop and review comment becomes a lesson applied to future projects ([governance.md](docs/specs/governance.md)) |
+| The cloud isn't chosen yet, but architecture depends on it | **Cloud decided later** — build portable on this computer (only building blocks every candidate cloud offers, cloud code only in adapters, cost compared per cloud), then one "Move to cloud" change request ([portability.md](docs/specs/portability.md)) |
 | Instructions are hidden in code | **Playbooks** — every task, document template, role and review checklist is markdown in `packs/` |
 
 ## Idea in → live product out
@@ -122,6 +123,7 @@ spec-loom/
 │   ├── guardrails/          # infra + security rule packs (default-secure, enterprise-azure)
 │   ├── org-profiles/        # per-company profile: approvals, roles, environments, standards, budgets
 │   ├── clouds/              # deployment targets: local, Railway, Azure, AWS, GCP
+│   ├── portability/         # building blocks every cloud offers, for "cloud decided later"
 │   ├── playbooks/           # one markdown playbook per task (T00–T19, change, adopt, ops): steps + definition of done
 │   ├── templates/           # skeletons for every document a product gets (BRD, NFR, PRD, ADR, runbook, …)
 │   ├── roles/               # the persona each agent role takes
@@ -153,6 +155,7 @@ spec-loom/
 | M6 | Per-task sandboxes, worker split, worktrees, durable resume | ✅ v0.3 |
 | M7 | SSO/roles, audit chain, reviews with request-changes, environments, rollback/destroy, metrics, benchmark | ✅ v0.3 |
 | M7b | Markdown playbooks; requirements baseline, change requests, product ledger, lessons-learnt library | ✅ v0.4 |
+| M7c | Cloud decided later: portability catalogue, portability gate, "Move to cloud" change request | ✅ v0.5 |
 | M8 | Real-cloud benchmark results, hosted control plane + customer-side workers, Jira/ServiceNow, multi-tenant | 🔜 |
 
 ## Security

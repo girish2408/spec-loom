@@ -422,7 +422,7 @@ def decide(approval_id: int, body: Decision, request: Request) -> dict:
         governance.append(product_dir, "decision", f"{label}: {title}", status=body.decision, actor=who.subject,
                           run_id=run_id, detail={"approval": approval_id, "node": node_key, "round": rnd,
                                                  "comment": body.comment})
-        if node_key == "a.cr" and cr_ref and body.decision != "changes_requested":
+        if node_key in ("a.cr", "a.replatform") and cr_ref and body.decision != "changes_requested":
             governance.cr_status(product_dir, cr_ref, "approved" if body.decision == "approved" else "rejected",
                                  actor=who.subject, run_id=run_id, note=body.comment or "")
     enqueue(run_id, "wake", who.subject)

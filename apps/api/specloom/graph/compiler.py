@@ -500,6 +500,92 @@ def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str, env: d
     return n
 
 
+def _graph_replatform(intake: Intake, stack: dict, org: dict, change_id: str, env: dict[str, Any]) -> list[NodeSpec]:
+    """Move to cloud (portability.md §4): a change request that adds the chosen cloud, not new features."""
+    a = intake.autonomy
+    cloud = env["cloud"]
+    cr = intake.cr_ref or change_id.upper()
+    n: list[NodeSpec] = []
+    n.append(_gate("g.baseline_intact", "Requirements still match the baseline", 0, [], "baseline_intact"))
+    infra = NodeSpec(
+        "rp.infra", f"{cr} · Infrastructure plan for {cloud['name']}", 1, "infrastructure", "cloud-architect", "agent",
+        ["g.baseline_intact"], [f"{SPEC}/infra-plan.md"],
+        f"The cloud has been chosen: {cloud['name']} (region {_region(intake, env)}). Rewrite infra-plan.md for "
+        f"{cloud['name']}: map every building block of the current product (see docker-compose.yml and the "
+        "portability section of architecture.md) to its managed service there, per environment, with sizing, "
+        "network, identity and secrets, backup, a monthly cost per environment and the guardrail compliance table. "
+        "Keep the features, data model and APIs unchanged.", tier="frontier", params={"playbook": "T07"})
+    n.append(infra)
+    n.append(_approval("a.replatform", f"Approve the move to {cloud['name']} ({cr}: plan + cost)", 1, ["rp.infra"], org,
+                       "change_request", a, fix=["rp.infra"]))
+    iac = NodeSpec("rp.iac", f"{cr} · Infra as code for {cloud['name']} + CI", 2, "infrastructure", "devops-engineer",
+                   "agent", ["a.replatform"], lane_owns(stack, "infra"), _iac_instructions(intake, env),
+                   params={"playbook": "T11"})
+    adapters = NodeSpec(
+        "rp.adapters", f"{cr} · {cloud['name']} adapters", 2, "backend", "backend-engineer", "agent", ["a.replatform"],
+        lane_owns(stack, "backend"),
+        f"Add a {cloud['name']} adapter for every capability that sits behind an interface (files, queues, "
+        "messaging) and select adapters by configuration. Keep the local adapters working for development.",
+        params={"playbook": "RP-adapters", "lane": "backend", "features": []})
+    n.extend([iac, adapters])
+    fix = ["rp.adapters", "rp.iac"]
+    n.append(_gate("g.infra_policy", "Infra code obeys your guidelines", 2, ["rp.iac"], "infra_policy",
+                   fix_targets=["rp.iac"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.tests", "Full test suite (local adapters + new adapters)", 4, fix, "test_suite",
+                   lanes=["backend"], fix_targets=["rp.adapters"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.security", "Security + policy scan", 4, fix, "security_scan", fix_targets=fix, max_loops=FIX_LOOPS))
+    n.append(_approval("a.merge", f"Approve the move to {cloud['name']} for merge", 4,
+                       ["g.tests", "g.security", "g.infra_policy"], org, "feature_merge", a, fix=fix))
+    n.append(_gate("g.merge", "Merge to main", 5, ["a.merge"], "merge"))
+    last = _release_tail(n, ["g.merge"], intake, stack, org, env, ["rp.adapters"], numbered=False, perf=True)
+    n.append(_gate("g.done", f"Re-baseline + bump spec version ({cr})", 6, [last], "finalize", bump=True, cr=cr,
+                   replatform=cloud["id"], replatform_name=cloud["name"]))
+    return n
+
+
+def _apply_portability(nodes: list[NodeSpec], intake: Intake, env: dict[str, Any]) -> None:
+    """Cloud decided later: portable building blocks only, cloud code only in adapters (portability.md §2-3)."""
+    from .. import portability
+
+    deferred = intake.cloud_decision == "deferred"
+    clouds = portability.candidates(intake.cloud_candidates, env["guardrails"]) if deferred \
+        else [env["cloud"]["id"]]
+    names = ", ".join(portability.CLOUD_NAMES.get(c, c) for c in clouds)
+    table = portability.table(clouds)
+    head = (f"## Cloud decided later\nThe cloud is NOT chosen yet (candidates: {names}). The product runs on this "
+            "computer with Docker Compose now and must move to any candidate later without a rewrite. Use only these "
+            f"building blocks:\n\n{table}" if deferred else
+            f"## Portability\nThis product was built portable. Keep it so: {env['cloud']['name']}-specific code goes "
+            f"only in adapters and infra/.\n\n{table}")
+    extra = {
+        "T05": ("\n\nAlso add `## Portability` to architecture.md (the table above, filled for this product) and an "
+                "ADR `docs/spec/adr/000N-cloud-decision-deferred.md` saying what is decided now, what is deferred, and "
+                "what moving to each candidate will take."),
+        "T07": ("\n\nAlso add `## Cloud comparison` to infra-plan.md: the same resources mapped to each candidate "
+                f"({names}) with a monthly cost per environment for each, so the cloud can be chosen on numbers."),
+        "T11": "\n\nWrite Docker Compose with the 'Use now' services only. No cloud infrastructure code yet.",
+    }
+    build_keys: list[str] = []
+    for node in nodes:
+        pid = node.params.get("playbook")
+        if node.handler != "agent" or pid not in ("T05", "T07", "T11", "build", "RP-adapters"):
+            continue
+        node.instructions += "\n\n" + head + (extra.get(pid, "") if deferred else "")
+        if pid in ("build", "RP-adapters"):
+            build_keys.append(node.key)
+        if deferred and pid == "T05":
+            node.params.setdefault("sections", {}).setdefault(f"{SPEC}/architecture.md", []).append("## Portability")
+        if deferred and pid == "T07":
+            node.params.setdefault("sections", {}).setdefault(f"{SPEC}/infra-plan.md", []).append("## Cloud comparison")
+    if not build_keys:
+        return
+    nodes.append(_gate("g.portable", "Portable: no cloud-specific code outside adapters", 4, build_keys, "portability",
+                       fix_targets=build_keys, max_loops=FIX_LOOPS))
+    for node in nodes:  # whatever waits for the security scan also waits for portability
+        if "g.security" in node.depends_on and node.key != "g.portable":
+            node.depends_on.append("g.portable")
+
+
 def _graph_adopt(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> list[NodeSpec]:
     a = intake.autonomy
     lanes = build_lanes(intake, stack)
@@ -572,12 +658,16 @@ def compile_graph(
     }
     if intake.door == "new":
         nodes = _graph_new(intake, stack, org, env)
+    elif intake.door == "change" and intake.change_type == "replatform":
+        nodes = _graph_replatform(intake, stack, org, change_id, env)
     elif intake.door == "change":
         nodes = _graph_change(intake, stack, org, change_id, env)
     else:
         nodes = _graph_adopt(intake, stack, org, env)
     apply_playbooks(nodes, org, {"product": intake.name, "change_id": change_id, "cloud": env["cloud"]["name"],
                                  "region": _region(intake, env)}, lessons)
+    if intake.cloud_decision == "deferred" or intake.change_type == "replatform":
+        _apply_portability(nodes, intake, env)
     if intake.autonomy == "L0":
         nodes = _signoff_every_task(nodes)
     attach_review_guides(nodes, org)
