@@ -323,3 +323,44 @@ export type LessonRow = {
   created_at: string;
   updated_at: string;
 };
+
+export type PackFreshness = {
+  id: string;
+  version: string;
+  reviewed: string | null;
+  review_every_days: number;
+  due: string | null;
+  overdue: boolean;
+  path: string;
+  standards: string[];
+};
+export type Proposal = {
+  id: number;
+  kind: string;
+  title: string;
+  rationale: string;
+  change: string;
+  targets: string[];
+  evidence: Record<string, unknown>;
+  weight: number;
+  status: "open" | "accepted" | "rejected" | "done";
+  decided_by: string | null;
+  note: string | null;
+  updated_at: string;
+};
+export type GateStat = { runs: number; failed_first: number; loops: number; rate: number; playbooks: Record<string, number> };
+export type FrameworkHealth = {
+  freshness: {
+    today: string;
+    packs: PackFreshness[];
+    standards: {
+      checked: string | null;
+      due: string | null;
+      overdue: boolean;
+      items: { id: string; name: string; current: string; source: string }[];
+      tools: { id: string; repo: string; arg?: string; pinned_in?: string; image?: string }[];
+    };
+  };
+  gates: Record<string, GateStat>;
+  proposals: Proposal[];
+};

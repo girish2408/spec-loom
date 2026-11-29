@@ -11,7 +11,7 @@ done_when:
   - Every asset (personal data, credentials, payments, admin functions) is listed with its sensitivity.
   - Every trust boundary has STRIDE threats considered (Spoofing, Tampering, Repudiation, Information disclosure, Denial of service, Elevation of privilege).
   - Every threat has a mitigation id (M-01…) that a builder can implement and a test can check.
-  - Mitigations reference the guardrail or OWASP ASVS control they satisfy.
+  - Mitigations reference the guardrail, the OWASP ASVS 5.0.0 requirement and the OWASP Top 10:2025 / CWE Top 25 (2025) item they address.
 ---
 
 ## Purpose

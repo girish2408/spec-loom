@@ -1,0 +1,28 @@
+# Keeps SpecLoom's own dependencies, base images and actions patched (docs/specs/evolution.md §1).
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /apps/api
+    schedule: { interval: weekly }
+    groups:
+      security: { applies-to: security-updates, patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule: { interval: weekly }
+    groups:
+      security: { applies-to: security-updates, patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /packages/spec-loom
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /apps/sandbox
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /apps/api
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

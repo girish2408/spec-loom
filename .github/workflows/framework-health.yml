@@ -1,0 +1,33 @@
+# Weekly: are the guardrail packs, standards and pinned analysis tools current? Opens or updates one issue.
+# The worker also raises proposals daily from lessons, gate results and change requests (docs/specs/evolution.md).
+name: Framework health
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e apps/api
+      - id: health
+        run: python scripts/framework_health.py >> "$GITHUB_OUTPUT"
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: cat framework-health.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Open or update the Framework health issue
+        if: steps.health.outputs.attention == 'true'
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          number=$(gh issue list --state open --label framework-health --json number --jq '.[0].number')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file framework-health.md
+          else
+            gh label create framework-health --color 2E7D32 --description "Framework review due" 2>/dev/null || true
+            gh issue create --title "Framework health: reviews and updates due" --label framework-health --body-file framework-health.md
+          fi

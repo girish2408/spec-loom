@@ -30,10 +30,18 @@ jobs:
           printf 'ANTHROPIC_API_KEY=%s\nOPENAI_API_KEY=%s\nRAILWAY_TOKEN=%s\n' "$ANTHROPIC_API_KEY" "$OPENAI_API_KEY" "$RAILWAY_TOKEN" > .env
           docker compose up -d --build --wait db api worker
       - run: pip install httpx pyyaml
-      - run: |
-          args="--harness ${{ inputs.harness }} --target ${{ inputs.target }} --limit ${{ inputs.limit }} --parallel ${{ inputs.parallel }} --approve"
-          if [ "${{ inputs.compare }}" = "true" ]; then args="$args --compare benchmarks/baseline-${{ inputs.harness }}.json"; fi
-          python benchmarks/run.py $args
+      - name: Run the benchmark
+        env:  # inputs reach the shell as data, never interpolated into the script (shell injection)
+          HARNESS: ${{ inputs.harness }}
+          TARGET: ${{ inputs.target }}
+          LIMIT: ${{ inputs.limit }}
+          PARALLEL: ${{ inputs.parallel }}
+          COMPARE: ${{ inputs.compare }}
+        run: |
+          case "$HARNESS" in *[!a-z0-9_-]*|"") echo "bad harness"; exit 1;; esac
+          set -- --harness "$HARNESS" --target "$TARGET" --limit "$LIMIT" --parallel "$PARALLEL" --approve
+          if [ "$COMPARE" = "true" ]; then set -- "$@" --compare "benchmarks/baseline-$HARNESS.json"; fi
+          python benchmarks/run.py "$@"
       - if: always()
         run: cat benchmarks/results/benchmark-*.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4

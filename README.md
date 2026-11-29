@@ -177,6 +177,19 @@ spec-loom/
 See [SECURITY.md](SECURITY.md): trust boundaries, sandboxing, credential scoping, identity, audit and the residual
 risks to plan for.
 
+**Code analysis on every product** — the security gate runs Semgrep, Bandit, OSV-Scanner, Trivy, gitleaks, Checkov,
+hadolint and a CycloneDX SBOM with a licence policy; the first environment gets an OWASP ZAP scan. Thresholds live in
+the guardrail pack; commercial tools (Checkmarx, Veracode, Snyk, SonarQube…) plug in as `custom` entries. Run the same
+scan on any folder with `specloom scan <folder>`. SpecLoom's own repository runs CodeQL plus the same tools in
+[.github/workflows/security.yml](.github/workflows/security.yml).
+
+## Keeping current and learning
+
+Packs carry review dates against [packs/standards.yaml](packs/standards.yaml) (OWASP Top 10:2025, CWE Top 25 2025,
+ASVS 5.0.0 …). Lessons that keep coming back, gates that keep failing and requirements that keep changing become
+**framework proposals** on the Framework health page; accepted ones ship as pull requests that must not regress the
+benchmark. A weekly workflow checks tool releases and review dates. See [docs/specs/evolution.md](docs/specs/evolution.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). SpecLoom is built spec-first: change the spec in `docs/specs/` before the code.

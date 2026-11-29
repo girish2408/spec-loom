@@ -1,7 +1,9 @@
 id: enterprise-azure
 name: Enterprise Azure (example)
-version: 1.0.0
+version: 1.1.0
 description: Example of a company pack — Azure only, UAE data residency, Entra ID, infra team provisions.
+reviewed: 2026-11-29
+review_every_days: 90
 extends: default-secure
 cloud:
   provider: azure
@@ -11,11 +13,19 @@ cloud:
   naming: "{org}-{app}-{env}-{svc}"
   tags_required: [owner, cost-center, env, data-classification]
 security:
-  standard: OWASP ASVS L2 + ISO 27001 Annex A
+  standard: OWASP ASVS 5.0.0 L2 + ISO/IEC 27001:2022 Annex A
   secrets: key-vault-only
   data_residency: UAE
   auth: entra-id
   deps_max_severity: medium
+  toolchain:                  # stricter than the default pack (child values win)
+    sast:
+      semgrep: { fail_on: warning }
+    sca:
+      osv-scanner: { fail_on: medium }
+      trivy-fs: { fail_on: medium, ignore_unfixed: false }
+    dast:
+      zap-baseline: { fail_on: medium }
 cost:
   project_budget_usd: 400
   per_task_token_cap: 400000

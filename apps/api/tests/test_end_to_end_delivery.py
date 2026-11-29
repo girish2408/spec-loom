@@ -62,7 +62,7 @@ def test_cloud_target_drives_iac_deploy_and_live_checks():
     nodes = _compile(_intake(deploy_target="azure", region="uaenorth"), cloud="azure")
     assert "Microsoft Azure" in nodes["t17.deploy.staging"].title
     assert "infra/azure/" in nodes["t11.iac"].instructions
-    chain = ["t17.deploy.staging", "g.infra_verify.staging", "g.live.staging", "g.contract.staging", "t18.perf",
+    chain = ["t17.deploy.staging", "g.infra_verify.staging", "g.live.staging", "g.contract.staging", "g.dast.staging", "t18.perf",
              "g.perf", "a.promote.production", "t17.deploy.production", "g.infra_verify.production",
              "g.live.production", "t19.converge"]
     for before, after in zip(chain, chain[1:], strict=False):

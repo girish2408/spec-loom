@@ -13,7 +13,9 @@ from specloom.main import app
 
 from .test_e2e import NEW, _wait
 
-LEAK = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
+# A fake key assembled at runtime so secret scanners on this repository don't flag the test itself.
+_PEM = "PRIVATE " + "KEY"
+LEAK = f"-----BEGIN {_PEM}-----\nabc\n-----END {_PEM}-----\n"
 
 
 class LeakyHarness(SimulatedHarness):
