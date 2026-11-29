@@ -14,7 +14,6 @@ rm -rf "$BUNDLE" && mkdir -p "$BUNDLE"
 cp -R "$ROOT/apps/web/out" "$BUNDLE/portal"
 cp -R "$ROOT/packs" "$BUNDLE/packs"
 mkdir -p "$BUNDLE/sandbox" && cp "$ROOT/apps/sandbox/Dockerfile" "$BUNDLE/sandbox/Dockerfile"
-cp "$ROOT/README-pypi.md" "$ROOT/apps/api/README-pypi.md"
 
 echo "→ Building wheel and sdist"
 cd "$ROOT/apps/api" && rm -rf dist build && python -m build --wheel --sdist --outdir dist >/dev/null

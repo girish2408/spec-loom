@@ -1,6 +1,6 @@
 # SpecLoom control plane (API) and worker share this image; they differ by command and by what is mounted/passed.
 #   API    : no model keys, no cloud keys, no Docker socket.
-#   Worker : holds credentials in its env and the Docker socket; launches one sandbox container per task.
+#   Worker : holds credentials in its env; launches one sandbox container per task on the sandbox engine.
 FROM python:3.12-slim
 
 ARG DOCKER_VERSION=27.3.1
@@ -15,7 +15,7 @@ RUN apt-get update \
 
 RUN useradd --create-home --uid 10001 specloom
 WORKDIR /app
-COPY pyproject.toml ./
+COPY pyproject.toml README-pypi.md ./
 COPY specloom ./specloom
 RUN pip install ".[otel]"
 
