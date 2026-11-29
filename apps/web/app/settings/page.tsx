@@ -196,6 +196,20 @@ export default function Settings() {
             <table className="tbl">
               <tbody>
                 <tr><th>Sign-in</th><td><span className={`badge ${meta.auth_mode === "none" ? "failed" : "passed"}`}>{meta.auth_mode}</span> <span className="small muted">none = development · token = access tokens · proxy = company SSO</span></td></tr>
+                {meta.sandbox.secure && (
+                  <tr>
+                    <th>Sandbox engine</th>
+                    <td>
+                      <span className={`badge ${meta.sandbox.engine === "isolated" ? "passed" : "waiting"}`}>{meta.sandbox.engine}</span>{" "}
+                      <span className="small muted">
+                        {meta.sandbox.engine === "isolated"
+                          ? "SpecLoom's own Docker engine — this machine's Docker is not reachable from SpecLoom"
+                          : "this machine's Docker (normal for a personal pip install; use docker compose for isolation)"}
+                        {" · runtime "}{meta.sandbox.runtime}{" · image "}{meta.sandbox.image_status}
+                      </span>
+                    </td>
+                  </tr>
+                )}
                 <tr><th>Task sandbox</th><td><span className={`badge ${meta.sandbox.secure ? "passed" : "failed"}`}>{meta.sandbox.mode}</span> <span className="small muted">{meta.sandbox.secure ? "each task runs in its own locked-down container with only the credentials it needs" : "tasks run as processes on the worker — development only"}</span></td></tr>
                 <tr><th>Worker</th><td><span className={`badge ${meta.worker_online ? "passed" : "failed"}`}>{meta.worker_online ? "online" : "offline"}</span> <span className="small muted">{meta.embedded_worker ? "embedded in the API (development)" : "separate process; the API holds no credentials"}</span></td></tr>
                 <tr><th>Notifications</th><td>{meta.webhook ? <span className="badge passed">webhook on</span> : <span className="badge">off</span>} <span className="small muted">SPECLOOM_WEBHOOK_URL (Teams / Slack)</span></td></tr>

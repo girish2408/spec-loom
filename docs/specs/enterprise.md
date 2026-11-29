@@ -31,7 +31,10 @@ Browser ─► [SSO proxy (optional)] ─► Portal ─► API (control plane)  
 
 - Deploy identities should be separate least-privilege principals (`*_DEPLOY_*` variables preferred over admin keys).
 - `SPECLOOM_SANDBOX=local` (subprocess on the worker) exists for development and is shown as **insecure** in the portal.
-- The Docker socket is mounted only into the worker, never into the API.
+- No component mounts the host's Docker socket (compose): the worker drives SpecLoom's own `sandbox-engine`
+  (Docker-in-Docker, TLS). Local products ("This computer") also run in that engine and publish ports 8080-8089 on
+  the host's localhost. Optional `SPECLOOM_SANDBOX_RUNTIME=runsc` (gVisor). Credentials are scoped per step: only
+  deploy steps (T17, OP-*) get the deploy identity, and only deploy steps to the local target get Docker.
 
 ## 2. Identity, roles, audit (fixes: no auth/RBAC, mutable audit)
 

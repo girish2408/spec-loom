@@ -156,8 +156,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     os.environ.setdefault("SPECLOOM_EMBEDDED_WORKER", "0" if args.no_worker else "1")
     os.environ.setdefault("SPECLOOM_CORS_ORIGINS", f"http://localhost:{args.port},http://127.0.0.1:{args.port}")
     os.environ.setdefault("SPECLOOM_PORTAL_URL", f"http://localhost:{args.port}")
+    if (ctx := sandbox_context()) is not None:
+        os.environ.setdefault("SPECLOOM_SANDBOX_CONTEXT", str(ctx))  # the worker builds the image if it is missing
     if os.environ.get("SPECLOOM_SANDBOX") == "docker" and not image_present():
-        print("! Sandbox image missing: run `specloom sandbox build` (agents cannot start until it exists).")
+        print("! Sandbox image missing: the worker builds it before the first task (or run `specloom sandbox build`).")
     url = signin_url(args.host, args.port, home)
     print(f"\nSpecLoom {__version__} is starting at http://localhost:{args.port}")
     print(f"Sign in: {url}\n(Keep this link private: it signs you in as admin. `specloom signin` prints it again.)\n")

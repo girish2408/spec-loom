@@ -1,0 +1,21 @@
+# NOT RECOMMENDED — legacy mode for machines where the isolated sandbox engine cannot run.
+#   docker compose -f docker-compose.yml -f docker-compose.host-socket.yml up
+# The worker then controls THIS machine's Docker (equivalent to root on the host). The portal shows a warning.
+services:
+  worker:
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+      DOCKER_TLS_VERIFY: ""
+      DOCKER_CERT_PATH: ""
+      SPECLOOM_DEPLOY_DOCKER: host
+      SPECLOOM_LOCAL_HOST_ALIAS: host.docker.internal
+      SPECLOOM_PATH_MAP: "/workspace=${SPECLOOM_WORKSPACE_HOST:-${PWD}/../SpecLoomProjects};/sources=${SPECLOOM_SOURCES_HOST:-${PWD}/../SpecLoomSources}"
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on: !override
+      db:
+        condition: service_healthy
+  sandbox-engine:
+    profiles: ["disabled"]

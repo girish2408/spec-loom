@@ -19,10 +19,19 @@ acknowledgement within 3 business days.
 | Network | All published ports bind to `127.0.0.1`; the database is not published. CORS is limited to the portal origin. |
 
 ## Residual risks you should know
-- The **worker** mounts the Docker socket to start sandboxes, so it is a privileged component: run it on a dedicated
-  host or VM, not on a shared workstation, for production use. Rootless Docker or a remote Docker host reduces this.
+- **Docker compose:** sandboxes run on SpecLoom's own engine (`sandbox-engine`, Docker-in-Docker). The host's Docker
+  socket is mounted nowhere, so a compromised worker or agent cannot reach this machine's containers, images or files
+  beyond the product and source folders. The engine container itself is privileged: a container escape *plus* an
+  engine escape would be needed to reach the host. Add gVisor to the engine and set `SPECLOOM_SANDBOX_RUNTIME=runsc`
+  for a user-space kernel, or run the stack on a dedicated VM for production.
+- **pip install (`specloom start`):** sandboxes run on this machine's Docker, as you. Only deploy steps to
+  "This computer" are given the socket, for that step only. Use the compose setup for stronger isolation.
+- `docker-compose.host-socket.yml` restores the old host-socket mode for machines that cannot run the engine; it
+  makes the worker equivalent to root on the host.
 - Sandboxes have network egress by default (agents install packages and call model APIs). Put them on a restricted
   network (`SPECLOOM_SANDBOX_NETWORK`) with an egress proxy to allow-list destinations.
 - `SPECLOOM_AUTH=none` and `SPECLOOM_SANDBOX=local` exist for development only; the portal shows red warnings when
   either is active.
+- Only deploy steps (playbooks T17, OP-rollback, OP-destroy) receive cloud credentials; every other task, including
+  those that read untrusted source code, gets the model key alone.
 - AI agents can still produce insecure code. Gates reduce, not remove, this risk; keep human review at release.
