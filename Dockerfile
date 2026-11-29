@@ -1,6 +1,6 @@
 # Release image: ghcr.io/<owner>/spec-loom — API + worker + the portal (served by the API at /) in one image.
 # Used by `npx spec-loom up`. Build: docker build -t spec-loom .
-FROM node:22-bookworm-slim AS portal
+FROM node:26-bookworm-slim AS portal
 WORKDIR /web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
