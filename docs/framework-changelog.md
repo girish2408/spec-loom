@@ -14,3 +14,7 @@ merged only after the benchmark showed no regression. See docs/specs/evolution.m
   image with Trivy and stores its SBOM; T15 reviews findings below the gate threshold; T06 maps mitigations to ASVS
   5.0.0 and Top 10:2025.
 - Packs carry `reviewed:` and `review_every_days:`; the framework health check flags them when overdue.
+- Lesson from the first real scan of this change (Trivy supply-chain attack, CVE-2026-33634): Trivy runs from its
+  pinned image instead of `aquasecurity/trivy-action`; the sandbox verifies the SHA-256 of every downloaded tool;
+  `packs/standards.yaml` lists `known_bad` releases, which the framework health check never proposes and flags as
+  urgent if pinned; the security steering now requires SHA-pinned CI actions and least-privilege CI tokens.

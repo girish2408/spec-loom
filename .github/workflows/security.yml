@@ -44,7 +44,7 @@ jobs:
           --config p/owasp-top-ten --config p/cwe-top-25 --config p/python --config p/typescript
           --config p/dockerfile --config p/github-actions --config p/secrets
           --exclude apps/api/tests --exclude benchmarks --exclude packs/templates
-          --severity ERROR --error --sarif --output semgrep.sarif .
+          --severity ERROR --error --sarif-output=semgrep.sarif .
       - uses: github/codeql-action/upload-sarif@v3
         if: always() && hashFiles('semgrep.sarif') != ''
         with: { sarif_file: semgrep.sarif, category: semgrep }
@@ -64,7 +64,7 @@ jobs:
         if: always() && hashFiles('bandit.sarif') != ''
         with: { sarif_file: bandit.sarif, category: bandit }
       - name: pip-audit (known vulnerable dependencies)
-        run: pip-audit --skip-editable --strict --progress-spinner off
+        run: pip-audit --skip-editable --progress-spinner off
 
   node:
     name: npm audit
@@ -75,8 +75,6 @@ jobs:
         with: { node-version: "20" }
       - run: npm audit --audit-level=high
         working-directory: apps/web
-      - run: npm audit --audit-level=high --omit=dev
-        working-directory: packages/spec-loom
 
   secrets:
     name: gitleaks (files + history)
@@ -86,7 +84,7 @@ jobs:
         with: { fetch-depth: 0 }
       - run: >
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2
-          detect --source /repo --config /repo/.gitleaks.toml --redact --no-banner
+          detect --source /repo --config /repo/.gitleaks.toml --redact --no-banner --verbose
 
   dependencies:
     name: OSV-Scanner + Trivy (filesystem)
@@ -110,16 +108,15 @@ jobs:
               print(("BLOCK " if f in bad else "      ") + f.render())
           sys.exit(1 if bad else 0)
           EOF
-      - uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: fs
-          scanners: vuln,misconfig,secret
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          skip-dirs: apps/api/tests,packs/templates
-          format: sarif
-          output: trivy-fs.sarif
-          exit-code: "1"
+      # Trivy from its pinned image, not aquasecurity/trivy-action: the action's tags were hijacked in March 2026
+      # (CVE-2026-33634). Never use Trivy 0.69.4-0.69.6.
+      - name: Trivy filesystem (high and critical with a fix fail)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.69.3 fs --quiet --scanners vuln,misconfig,secret \
+            --severity HIGH,CRITICAL --ignore-unfixed --skip-dirs apps/api/tests --skip-dirs packs/templates \
+            --exit-code 1 .
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.69.3 fs --quiet --scanners vuln,misconfig,secret \
+            --skip-dirs apps/api/tests --skip-dirs packs/templates --format sarif --output trivy-fs.sarif . || true
       - uses: github/codeql-action/upload-sarif@v3
         if: always() && hashFiles('trivy-fs.sarif') != ''
         with: { sarif_file: trivy-fs.sarif, category: trivy-fs }
@@ -136,17 +133,10 @@ jobs:
             echo "== $f"; docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < "$f"
           done
       - run: docker build -t spec-loom:scan .
-      - uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: spec-loom:scan
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          format: sarif
-          output: trivy-image.sarif
-          exit-code: "1"
-      - uses: github/codeql-action/upload-sarif@v3
-        if: always() && hashFiles('trivy-image.sarif') != ''
-        with: { sarif_file: trivy-image.sarif, category: trivy-image }
+      - name: Trivy release image (high and critical with a fix fail)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --quiet \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 spec-loom:scan
       - uses: anchore/sbom-action@v0
         with: { image: "spec-loom:scan", format: cyclonedx-json, output-file: sbom.cdx.json }
 

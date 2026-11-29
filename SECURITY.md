@@ -37,4 +37,7 @@ acknowledgement within 3 business days.
   either is active.
 - Only deploy steps (playbooks T17, OP-rollback, OP-destroy) receive cloud credentials; every other task, including
   those that read untrusted source code, gets the model key alone.
+- SpecLoom's own workflows still reference some GitHub Actions by tag. Pinning them to commit SHAs (Dependabot
+  updates SHAs) is the next hardening step; Trivy is already run from a pinned image because its action's tags
+  were hijacked in March 2026.
 - AI agents can still produce insecure code. Gates reduce, not remove, this risk; keep human review at release.

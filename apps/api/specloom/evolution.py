@@ -346,15 +346,23 @@ def pinned_versions(dockerfile: str) -> dict[str, str]:
 
 
 def tool_updates(tools: list[dict[str, Any]], pins: dict[str, str], latest: dict[str, str]) -> list[dict[str, str]]:
+    # known_bad: releases that were compromised or broken (e.g. Trivy 0.69.4-0.69.6, CVE-2026-33634)
     """Tools whose latest release (by repo) is newer than the Dockerfile pin."""
     out = []
     for tool in tools:
         arg, repo = tool.get("arg"), tool.get("repo")
         if not arg or not repo or arg not in pins or repo not in latest:
             continue
-        if _version_tuple(latest[repo]) > _version_tuple(pins[arg]):
-            out.append({"id": str(tool["id"]), "arg": str(arg), "pinned": pins[arg],
-                        "latest": latest[repo].lstrip("v"), "repo": str(repo)})
+        newest = latest[repo].lstrip("vV")
+        bad = {str(v).lstrip("vV") for v in tool.get("known_bad", [])}
+        if pins[arg].lstrip("vV") in bad:  # the pin itself is a compromised release: most urgent
+            out.append({"id": str(tool["id"]), "arg": str(arg), "pinned": pins[arg], "latest": newest,
+                        "repo": str(repo), "warning": f"pinned {pins[arg]} is a known-bad release"})
+        elif newest in bad:
+            continue  # never propose a release listed as compromised; wait for the next one
+        elif _version_tuple(newest) > _version_tuple(pins[arg]):
+            out.append({"id": str(tool["id"]), "arg": str(arg), "pinned": pins[arg], "latest": newest,
+                        "repo": str(repo)})
     return out
 
 
@@ -377,8 +385,9 @@ def health_report(today: date | None = None, updates: list[dict[str, str]] | Non
     if updates is None:
         lines.append("- Not checked (no GitHub access).")
     else:
-        lines += [f"- [ ] {u['id']}: {u['pinned']} → {u['latest']} (set `ARG {u['arg']}={u['latest']}`, "
-                  f"https://github.com/{u['repo']}/releases)" for u in updates]
+        lines += [f"- [ ] {'**URGENT** ' + u['warning'] + ' — ' if u.get('warning') else ''}{u['id']}: "
+                  f"{u['pinned']} → {u['latest']} (set `ARG {u['arg']}={u['latest']}` after checking the release "
+                  f"notes and checksums, https://github.com/{u['repo']}/releases)" for u in updates]
         lines += [f"- [ ] {repo}: latest release could not be looked up — check by hand" for repo in unchecked or []]
         if not updates and not unchecked:
             lines.append("- [x] Every pinned tool is on its latest release.")

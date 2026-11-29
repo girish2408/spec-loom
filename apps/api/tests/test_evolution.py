@@ -120,3 +120,10 @@ def test_tool_pins_and_weekly_report():
     assert "Every pinned tool" not in report
     assert evolution.needs_attention(date(2026, 11, 30), updates)
     assert not evolution.needs_attention(date(2026, 11, 30), [], [])
+
+
+def test_known_bad_releases_are_never_proposed_and_a_bad_pin_is_urgent():
+    tools = [{"id": "trivy", "arg": "TRIVY_VERSION", "repo": "aquasecurity/trivy", "known_bad": ["0.69.4"]}]
+    assert evolution.tool_updates(tools, {"TRIVY_VERSION": "0.69.3"}, {"aquasecurity/trivy": "v0.69.4"}) == []
+    urgent = evolution.tool_updates(tools, {"TRIVY_VERSION": "0.69.4"}, {"aquasecurity/trivy": "v0.70.0"})
+    assert urgent[0]["warning"] and "URGENT" in evolution.health_report(date(2026, 11, 30), urgent)

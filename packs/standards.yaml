@@ -41,7 +41,8 @@ tools:
   - { id: semgrep, pinned_in: pip, repo: semgrep/semgrep }
   - { id: bandit, pinned_in: pip, repo: PyCQA/bandit }
   - { id: gitleaks, arg: GITLEAKS_VERSION, repo: gitleaks/gitleaks }
-  - { id: trivy, arg: TRIVY_VERSION, repo: aquasecurity/trivy }
+  - { id: trivy, arg: TRIVY_VERSION, repo: aquasecurity/trivy, image: "aquasec/trivy:<version>",
+      known_bad: ["0.69.4", "0.69.5", "0.69.6"], note: "CVE-2026-33634 supply-chain attack; never use trivy-action tags" }
   - { id: osv-scanner, arg: OSV_SCANNER_VERSION, repo: google/osv-scanner }
   - { id: syft, arg: SYFT_VERSION, repo: anchore/syft }
   - { id: hadolint, arg: HADOLINT_VERSION, repo: hadolint/hadolint }

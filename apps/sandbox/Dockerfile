@@ -8,7 +8,7 @@ ARG INSTALL_GCLOUD=false
 ARG K6_VERSION=0.54.0
 # Code-analysis toolchain (packs/standards.yaml lists these; the framework-health workflow proposes upgrades)
 ARG GITLEAKS_VERSION=8.21.2
-ARG TRIVY_VERSION=0.57.1
+ARG TRIVY_VERSION=0.69.3
 ARG OSV_SCANNER_VERSION=1.9.1
 ARG SYFT_VERSION=1.17.0
 ARG HADOLINT_VERSION=2.12.0
@@ -28,21 +28,33 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 # Coding agents + deploy/verify tools
 RUN npm install -g @anthropic-ai/claude-code @openai/codex @railway/cli eas-cli && npm cache clean --force
 RUN pip3 install --no-cache-dir --break-system-packages checkov schemathesis pytest ruff semgrep "bandit[sarif]" pip-audit
-# SAST/SCA/secrets/SBOM/Dockerfile linters as static binaries (amd64 + arm64)
+# SAST/SCA/secrets/SBOM/Dockerfile linters as static binaries (amd64 + arm64). Each download is checked against the
+# release's published SHA-256 before it is installed. Never pin Trivy 0.69.4-0.69.6 (CVE-2026-33634 supply-chain attack).
+RUN set -eux; ARCH="$(dpkg --print-architecture)"; case "$ARCH" in amd64) GL=x64;; arm64) GL=arm64;; esac; \
+    cd /tmp; base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"; \
+    curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_linux_${GL}.tar.gz"; curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"; \
+    sha256sum -c --ignore-missing "gitleaks_${GITLEAKS_VERSION}_checksums.txt"; \
+    tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_${GL}.tar.gz" -C /usr/local/bin gitleaks; rm -f /tmp/gitleaks*; gitleaks version
+RUN set -eux; ARCH="$(dpkg --print-architecture)"; case "$ARCH" in amd64) TV=64bit;; arm64) TV=ARM64;; esac; \
+    cd /tmp; base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"; \
+    curl -fsSLO "$base/trivy_${TRIVY_VERSION}_Linux-${TV}.tar.gz"; curl -fsSLO "$base/trivy_${TRIVY_VERSION}_checksums.txt"; \
+    sha256sum -c --ignore-missing "trivy_${TRIVY_VERSION}_checksums.txt"; \
+    tar -xzf "trivy_${TRIVY_VERSION}_Linux-${TV}.tar.gz" -C /usr/local/bin trivy; rm -f /tmp/trivy*; trivy --version
 RUN set -eux; ARCH="$(dpkg --print-architecture)"; \
-    case "$ARCH" in amd64) GL=x64; TV=64bit; GO=amd64; HL=x86_64;; arm64) GL=arm64; TV=ARM64; GO=arm64; HL=arm64;; esac; \
-    curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GL}.tar.gz" \
-      | tar -xz -C /usr/local/bin gitleaks; \
-    curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TV}.tar.gz" \
-      | tar -xz -C /usr/local/bin trivy; \
-    curl -fsSL -o /usr/local/bin/osv-scanner \
-      "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${GO}"; \
-    curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${GO}.tar.gz" \
-      | tar -xz -C /usr/local/bin syft; \
-    curl -fsSL -o /usr/local/bin/hadolint \
-      "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-${HL}"; \
-    chmod +x /usr/local/bin/osv-scanner /usr/local/bin/hadolint; \
-    gitleaks version && trivy --version && osv-scanner --version && syft version && hadolint --version
+    cd /tmp; base="https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}"; \
+    curl -fsSLO "$base/osv-scanner_linux_${ARCH}"; curl -fsSLO "$base/osv-scanner_SHA256SUMS"; \
+    sha256sum -c --ignore-missing osv-scanner_SHA256SUMS; \
+    install -m 0755 "osv-scanner_linux_${ARCH}" /usr/local/bin/osv-scanner; rm -f /tmp/osv-scanner*; osv-scanner --version
+RUN set -eux; ARCH="$(dpkg --print-architecture)"; \
+    cd /tmp; base="https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}"; \
+    curl -fsSLO "$base/syft_${SYFT_VERSION}_linux_${ARCH}.tar.gz"; curl -fsSLO "$base/syft_${SYFT_VERSION}_checksums.txt"; \
+    sha256sum -c --ignore-missing "syft_${SYFT_VERSION}_checksums.txt"; \
+    tar -xzf "syft_${SYFT_VERSION}_linux_${ARCH}.tar.gz" -C /usr/local/bin syft; rm -f /tmp/syft*; syft version
+RUN set -eux; ARCH="$(dpkg --print-architecture)"; case "$ARCH" in amd64) HL=x86_64;; arm64) HL=arm64;; esac; \
+    cd /tmp; base="https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}"; \
+    curl -fsSLO "$base/hadolint-Linux-${HL}"; curl -fsSLO "$base/hadolint-Linux-${HL}.sha256"; \
+    sha256sum -c "hadolint-Linux-${HL}.sha256"; \
+    install -m 0755 "hadolint-Linux-${HL}" /usr/local/bin/hadolint; rm -f /tmp/hadolint*; hadolint --version
 RUN ARCH="$(dpkg --print-architecture)" \
  && curl -fsSL "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-${ARCH}.tar.gz" \
     | tar -xz --strip-components=1 -C /usr/local/bin "k6-v${K6_VERSION}-linux-${ARCH}/k6" \

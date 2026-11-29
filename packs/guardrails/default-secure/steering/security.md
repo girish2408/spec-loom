@@ -21,6 +21,10 @@ uses AI, NIST SSDF (SP 800-218) for how you build. Map every control you impleme
 ## Supply chain (A03 Software Supply Chain Failures)
 - Pin dependencies with lockfiles; use maintained packages only; no unreviewed install scripts.
 - Pin base images by version; run containers as non-root, read-only where possible.
+- Pin third-party CI actions to a full commit SHA, not a tag, and verify the checksum of every binary you download.
+  Tags can be moved: in March 2026 attackers rewrote 76 of 77 trivy-action tags to steal CI secrets (CVE-2026-33634).
+- Give CI jobs the least token permissions they need (`permissions:` per job); never expose secrets to pull requests
+  from forks.
 - The product's CI runs the same code analysis as SpecLoom's gate (see the infra-as-code playbook) and produces an
   SBOM for every release.
 
