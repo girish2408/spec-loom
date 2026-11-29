@@ -79,6 +79,11 @@ def test_keys_are_per_company(multi, monkeypatch: pytest.MonkeyPatch):
     assert secrets_store.names("acme") == ["ANTHROPIC_API_KEY"]
     # without its own key, a company cannot start a real run on the platform's key
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-platform")
+    from specloom import service
+
+    real = service.capabilities
+    monkeypatch.setattr(service, "capabilities", lambda: {**real(), "harnesses": [
+        {"id": "claude_code", "available": True, "note": "Ready"}, {"id": "simulated", "available": True, "note": ""}]})
     bad = client.post("/projects", headers=tokens["globex"], json={**NEW, "harness": "claude_code", "budget_usd": 1})
     assert bad.status_code == 400 and "no key" in bad.text
 
