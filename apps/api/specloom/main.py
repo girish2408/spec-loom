@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, audit, packs, service, workspace
+from . import __version__, audit, governance, packs, service, workspace
 from .auth import Principal, auth_mode, hash_token, new_token, principal, require
 from .config import get_settings
 from .db import init_engine, session_scope
@@ -83,6 +83,7 @@ app.add_middleware(StripApiPrefix)
 viewer = require("viewer")
 requester = require("requester")
 admin = require("admin")
+architect = require("architect")
 
 
 # ---------------------------------------------------------------- identity
@@ -170,6 +171,17 @@ def list_packs(_: Principal = Depends(viewer)) -> dict:
     }
 
 
+@app.get("/playbooks")
+def list_playbooks(org: str = "default", _: Principal = Depends(viewer)) -> dict:
+    """The markdown that drives every task: playbooks, templates, roles and review guides (with org overlay)."""
+    from . import playbooks
+
+    try:
+        return playbooks.catalogue(packs.get_org_profile(org))
+    except (packs.PackError, playbooks.PlaybookError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @app.get("/packs/guardrails/{pack_id}")
 def guardrail_detail(pack_id: str, _: Principal = Depends(viewer)) -> dict:
     try:
@@ -196,7 +208,10 @@ async def intake_review(request: Request, _: Principal = Depends(requester)) -> 
         intake = Intake.model_validate(await request.json())
     except ValidationError as exc:
         raise HTTPException(422, _validation_message(exc)) from exc
-    return review(intake)
+    result = review(intake)
+    lessons = governance.lessons_for(intake.org_profile, intake.stack, intake.deploy_target)
+    result["lessons"] = [{"ref": x["ref"], "title": x["title"], "playbooks": x["playbooks"]} for x in lessons]
+    return result
 
 
 @app.post("/projects", status_code=201)
@@ -391,7 +406,11 @@ def decide(approval_id: int, body: Decision, request: Request) -> dict:
         appr.comment = body.comment
         appr.decided_by = who.subject
         appr.decided_at = datetime.now(UTC)
-        run_id, title = appr.run_id, appr.title
+        run_id, title, node_key, rnd = appr.run_id, appr.title, appr.node_key, appr.round
+        run = s.get(Run, run_id)
+        project = s.get(Project, run.project_id) if run else None
+        product_dir = project.workspace_path if project else None
+        cr_ref = (project.intake or {}).get("cr_ref") if project else None
     from .runner import emit_event
 
     label = {"approved": "Approved", "changes_requested": "Changes requested", "rejected": "Rejected"}[body.decision]
@@ -399,8 +418,94 @@ def decide(approval_id: int, body: Decision, request: Request) -> dict:
                "info" if body.decision == "approved" else "warn")
     audit.record(who.subject, f"approval.{body.decision}", f"run:{run_id}",
                  {"approval": approval_id, "title": title, "comment": body.comment})
+    if product_dir:
+        governance.append(product_dir, "decision", f"{label}: {title}", status=body.decision, actor=who.subject,
+                          run_id=run_id, detail={"approval": approval_id, "node": node_key, "round": rnd,
+                                                 "comment": body.comment})
+        if node_key == "a.cr" and cr_ref and body.decision != "changes_requested":
+            governance.cr_status(product_dir, cr_ref, "approved" if body.decision == "approved" else "rejected",
+                                 actor=who.subject, run_id=run_id, note=body.comment or "")
     enqueue(run_id, "wake", who.subject)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- governance (governance.md)
+
+
+def _ledger_product(product: str) -> str:
+    match = next((p for p in governance.products() if product in (p["folder"], p["product_path"])), None)
+    if match is None:
+        raise HTTPException(404, f"No ledger for product '{product}'")
+    return match["product_path"]
+
+
+@app.get("/governance/products")
+def governance_products(_: Principal = Depends(viewer)) -> list[dict]:
+    return [{k: v for k, v in p.items() if k != "product_path"} | {"product": p["folder"]}
+            for p in governance.products()]
+
+
+@app.get("/governance/ledger")
+def governance_ledger(product: str, _: Principal = Depends(viewer)) -> dict:
+    path = _ledger_product(product)
+    return {"product": Path(path).name, "verify": governance.verify(path), "entries": governance.entries(path),
+            "change_requests": governance.change_requests(path)}
+
+
+class ChangeRequestIn(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    description: str = Field(min_length=10, max_length=4000)
+    change_type: Literal["bug", "feature"] = "feature"
+
+
+@app.post("/runs/{run_id}/change-requests", status_code=201)
+def raise_change_request(run_id: int, body: ChangeRequestIn, who: Principal = Depends(requester)) -> dict:
+    try:
+        return service.raise_change_request(run_id, body.title, body.description, body.change_type, who.subject)
+    except service.ServiceError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/lessons")
+def lessons(org: str | None = None, status: str | None = None, _: Principal = Depends(viewer)) -> list[dict]:
+    return governance.list_lessons(org, status)
+
+
+@app.get("/lessons/export", response_class=PlainTextResponse)
+def lessons_export(org: str | None = None, _: Principal = Depends(viewer)) -> str:
+    return governance.export_markdown(org)
+
+
+class LessonIn(BaseModel):
+    title: str = Field(min_length=5, max_length=300)
+    guidance: str = Field(min_length=10, max_length=4000)
+    playbooks: list[str] = Field(min_length=1, max_length=20)
+    org_profile: str = "default"
+
+
+class LessonPatch(BaseModel):
+    status: Literal["proposed", "active", "retired"] | None = None
+    title: str | None = Field(default=None, min_length=5, max_length=300)
+    guidance: str | None = Field(default=None, min_length=10, max_length=4000)
+    playbooks: list[str] | None = None
+
+
+@app.post("/lessons", status_code=201)
+def add_lesson(body: LessonIn, who: Principal = Depends(architect)) -> dict:
+    lesson = governance.create_manual(body.org_profile, body.title, body.guidance, body.playbooks, who.subject)
+    audit.record(who.subject, "lesson.create", lesson["ref"], {"title": body.title})
+    return lesson
+
+
+@app.patch("/lessons/{lesson_id}")
+def edit_lesson(lesson_id: int, body: LessonPatch, who: Principal = Depends(architect)) -> dict:
+    try:
+        lesson = governance.update_lesson(lesson_id, who.subject, body.status, body.title, body.guidance,
+                                          body.playbooks)
+    except KeyError as exc:
+        raise HTTPException(404, "Lesson not found") from exc
+    audit.record(who.subject, f"lesson.{body.status or 'edit'}", lesson["ref"], {"title": lesson["title"]})
+    return lesson
 
 
 # ---------------------------------------------------------------- audit & metrics

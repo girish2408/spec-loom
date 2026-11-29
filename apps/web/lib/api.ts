@@ -75,6 +75,10 @@ export type RunNode = {
   task_no: string | null;
   task_loops: number;
   gate_loops: number;
+  playbook: string | null;
+  playbook_source: string | null;
+  done_when: string[];
+  instructions: string;
   started_at: string | null;
   finished_at: string | null;
 };
@@ -117,7 +121,11 @@ export type Evidence = {
   spec_files?: string[];
   gates?: Record<string, string>;
   spent_usd?: number;
+  review_guide?: ReviewGuide;
 };
+export type ReviewGuide = { id: string; title: string; checklist: string[]; read: string[]; note: string; source: string };
+export type LibDoc = { id: string; title: string; file: string; source: string; body: string; meta: Record<string, unknown> };
+export type PlaybookLibrary = { playbooks: LibDoc[]; templates: LibDoc[]; roles: LibDoc[]; review_guides: LibDoc[] };
 export type Approval = {
   id: number;
   node_key: string;
@@ -247,3 +255,53 @@ export function streamEvents(path: string, onEvent: (data: string) => void): () 
   })();
   return () => controller.abort();
 }
+
+// ---- governance (docs/specs/governance.md)
+export type LedgerRow = {
+  seq: number;
+  ref: string;
+  kind: string;
+  title: string;
+  status: string | null;
+  detail: Record<string, unknown>;
+  actor: string;
+  run_id: number | null;
+  created_at: string;
+  hash: string;
+};
+export type ChangeRequest = {
+  ref: string;
+  title: string;
+  status: string;
+  detail: { change_type?: string; description?: string };
+  raised_by: string;
+  raised_at: string;
+  run_id?: number | null;
+  history: { status: string; actor: string; at: string }[];
+};
+export type Ledger = {
+  product: string;
+  verify: { ok: boolean; entries: number; broken_at: number | null };
+  entries: LedgerRow[];
+  change_requests: ChangeRequest[];
+};
+export type GovProduct = { product: string; name: string; entries: number; open_change_requests: number; last_at?: string };
+export type LessonRow = {
+  id: number;
+  ref: string;
+  org_profile: string;
+  source: string;
+  title: string;
+  guidance: string;
+  evidence: { run_id?: number; product?: string; at?: string; text?: string }[];
+  playbooks: string[];
+  scope: Record<string, string>;
+  status: "proposed" | "active" | "retired";
+  occurrences: number;
+  times_applied: number;
+  recurrences: number;
+  origin_product: string;
+  decided_by: string | null;
+  created_at: string;
+  updated_at: string;
+};

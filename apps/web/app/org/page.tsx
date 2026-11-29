@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, Packs } from "@/lib/api";
+import { api, LibDoc, Packs, PlaybookLibrary } from "@/lib/api";
 
 export default function Org() {
   const [packs, setPacks] = useState<Packs | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lib, setLib] = useState<PlaybookLibrary | null>(null);
+  const [tab, setTab] = useState<keyof PlaybookLibrary>("playbooks");
 
   useEffect(() => {
     api<Packs>("/packs").then(setPacks).catch((e: Error) => setError(e.message));
+    api<PlaybookLibrary>("/playbooks").then(setLib).catch((e: Error) => setError(e.message));
   }, []);
 
   return (
@@ -65,6 +68,47 @@ export default function Org() {
           </div>
         </div>
       ))}
+      {lib && (
+        <div className="card">
+          <h2>How every task works (playbooks)</h2>
+          <p className="small muted">
+            Each task follows a markdown playbook: its role, steps, the template for every document it writes, the headings its own
+            loop checks, and its definition of done. Every human approval has a review guide. Edit the files in{" "}
+            <code>packs/playbooks</code>, <code>packs/templates</code>, <code>packs/roles</code> and <code>packs/review-guides</code>, or
+            put your company&apos;s versions in an overlay folder named in your Org Profile (<code>playbooks: {"{"} overlay: overlays/acme {"}"}</code>).
+          </p>
+          <div className="row" style={{ margin: "0.5rem 0" }}>
+            {(["playbooks", "templates", "roles", "review_guides"] as const).map((k) => (
+              <button key={k} className={`btn ${tab === k ? "btn-primary" : ""}`} onClick={() => setTab(k)}>
+                {k.replace("_", " ")} ({lib[k].length})
+              </button>
+            ))}
+          </div>
+          {lib[tab].map((d: LibDoc) => (
+            <details key={d.id} style={{ borderTop: "1px solid var(--border)", padding: "0.4rem 0" }}>
+              <summary style={{ cursor: "pointer" }}>
+                <b>{d.id}</b> — {d.title}{" "}
+                <span className={`badge ${d.source === "overlay" ? "waiting" : ""}`}>{d.source}</span>{" "}
+                <span className="small muted">{d.file}</span>
+              </summary>
+              {Array.isArray(d.meta.done_when) && (
+                <div className="small" style={{ marginTop: "0.4rem" }}>
+                  <b>Definition of done</b>
+                  <ul style={{ margin: "0.2rem 0", paddingLeft: "1.1rem" }}>
+                    {(d.meta.done_when as string[]).map((x) => <li key={x}>{x}</li>)}
+                  </ul>
+                </div>
+              )}
+              {Array.isArray(d.meta.checklist) && (
+                <ul className="small" style={{ margin: "0.4rem 0", paddingLeft: "1.1rem" }}>
+                  {(d.meta.checklist as string[]).map((x) => <li key={x}>{x}</li>)}
+                </ul>
+              )}
+              <pre style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflow: "auto" }}>{d.body}</pre>
+            </details>
+          ))}
+        </div>
+      )}
       <div className="grid grid-2" style={{ alignItems: "start" }}>
         <div className="card">
           <h2>Guardrail packs</h2>

@@ -39,6 +39,7 @@ class Intake(BaseModel):
     target_product: str | None = None  # product folder name inside the workspace, or a Git URL
     change_type: Literal["bug", "feature"] | None = None
     affected_lanes: list[str] = Field(default_factory=list)
+    cr_ref: str | None = Field(default=None, pattern=r"^CR-\d{3,}$")  # a raised change request this run delivers
 
     # Door C — adopt existing app
     source_path: str | None = None  # folder name under the sources root

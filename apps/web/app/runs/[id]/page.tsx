@@ -50,6 +50,7 @@ export default function RunBoard() {
   const [events, setEvents] = useState<LogEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [crOpen, setCrOpen] = useState(false);
   const [files, setFiles] = useState<string[] | null>(null);
   const [fileView, setFileView] = useState<{ path: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -191,6 +192,9 @@ export default function RunBoard() {
           <button className="btn" onClick={openFiles}>
             📄 Spec files
           </button>
+          <button className="btn" onClick={() => setCrOpen(!crOpen)}>
+            ✎ Raise change request
+          </button>
           <button className="btn" onClick={downloadDot}>
             ⤓ Graph (DOT)
           </button>
@@ -198,6 +202,7 @@ export default function RunBoard() {
       </div>
 
       {error && <div className="alert alert-err">{error}</div>}
+      {crOpen && <RaiseCr runId={detail.run.id} onClose={() => setCrOpen(false)} />}
       <Guidance detail={detail} />
 
       {deployment?.deployed && <DeploymentPanel runId={detail.run.id} deployment={deployment} />}
@@ -283,12 +288,29 @@ export default function RunBoard() {
                   {node.handler === "agent" && <tr><th>Model tier</th><td>{node.tier}</td></tr>}
                   <tr><th>Depends on</th><td>{node.depends_on.join(", ") || "—"}</td></tr>
                   <tr><th>Owns</th><td>{node.owns.map((o) => <code key={o} style={{ marginRight: 6 }}>{o}</code>)}{node.owns.length === 0 && "—"}</td></tr>
+                  {node.playbook && (
+                    <tr><th>Playbook</th><td><code>packs/playbooks · {node.playbook}</code> <span className="small muted">({node.playbook_source})</span></td></tr>
+                  )}
                   {node.handler === "agent" && <tr><th>Task loops</th><td>{node.task_loops} of 3 used (do → check → fix)</td></tr>}
                   {node.handler === "gate" && <tr><th>Fix loops</th><td>{node.gate_loops} of 3 used</td></tr>}
                   <tr><th>Cost</th><td>{money(node.cost_usd)}</td></tr>
                   <tr><th>Started / finished</th><td>{when(node.started_at)} / {when(node.finished_at)}</td></tr>
                 </tbody>
               </table>
+              {node.done_when.length > 0 && (
+                <div>
+                  <b>Definition of done</b> <span className="small muted">— the task&apos;s own loop checks this before it passes</span>
+                  <ul className="small" style={{ margin: "0.25rem 0 0", paddingLeft: "1.1rem" }}>
+                    {node.done_when.map((d) => <li key={d}>{d}</li>)}
+                  </ul>
+                </div>
+              )}
+              {node.instructions && (
+                <details>
+                  <summary className="small" style={{ cursor: "pointer" }}>Full instructions the agent received</summary>
+                  <pre style={{ whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto" }}>{node.instructions}</pre>
+                </details>
+              )}
               {node.summary && (
                 <div>
                   <b>Result</b>
@@ -370,4 +392,58 @@ export default function RunBoard() {
 
 function confirmCancel(): boolean {
   return typeof window !== "undefined" && window.confirm("Cancel this run? Running tasks are stopped immediately.");
+}
+
+
+/** Requirements are fixed after the baseline: scope changes are recorded as change requests (governance.md §2). */
+function RaiseCr({ runId, onClose }: { runId: number; onClose: () => void }) {
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [type, setType] = useState<"feature" | "bug">("feature");
+  const [done, setDone] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function submit() {
+    setErr(null);
+    try {
+      const res = await api<{ ref: string }>(`/runs/${runId}/change-requests`, {
+        method: "POST",
+        body: JSON.stringify({ title, description, change_type: type }),
+      });
+      setDone(res.ref);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
+  return (
+    <div className="card stack">
+      <h2 style={{ margin: 0 }}>Raise a change request</h2>
+      <p className="small muted" style={{ margin: 0 }}>
+        The approved requirements are fixed. A new or different requirement is recorded as a numbered change request in
+        this product&apos;s ledger. Nothing changes in this run; implement it later from{" "}
+        <Link href="/governance">Ledger &amp; lessons</Link>.
+      </p>
+      {done ? (
+        <div className="alert alert-info">
+          <b>{done}</b> recorded as <i>proposed</i>. <Link href="/governance">Open the ledger →</Link>
+        </div>
+      ) : (
+        <>
+          {err && <div className="alert alert-err">{err}</div>}
+          <input type="text" placeholder="Title, e.g. Add Arabic right-to-left support" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <textarea placeholder="What should change and why" value={description} onChange={(e) => setDescription(e.target.value)} />
+          <div className="row">
+            <button className={`choice ${type === "feature" ? "on" : ""}`} onClick={() => setType("feature")}>✨ Feature</button>
+            <button className={`choice ${type === "bug" ? "on" : ""}`} onClick={() => setType("bug")}>🐞 Bug</button>
+            <span className="spacer" />
+            <button className="btn" onClick={onClose}>Close</button>
+            <button className="btn btn-primary" disabled={title.trim().length < 3 || description.trim().length < 10} onClick={submit}>
+              Record CR
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }

@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from . import audit, packs, workspace
+from . import audit, governance, packs, workspace
 from .config import get_settings
 from .db import session_scope
 from .graph import compile_graph, to_dot
@@ -70,7 +70,9 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
         elif intake.door == "change":
             assert intake.target_product
             product_dir = workspace.resolve_target(intake.target_product)
-            branch = f"change/{datetime.now(UTC):%Y%m%d%H%M%S}-{slug}"[:120]
+            cr_ref = _claim_cr(product_dir, intake)
+            intake = intake.model_copy(update={"cr_ref": cr_ref})
+            branch = f"change/{cr_ref.lower()}-{datetime.now(UTC):%m%d%H%M%S}-{slug}"[:120]
             workspace.create_branch(product_dir, branch)
         else:
             source_dir = workspace.resolve_source(intake.source_path, intake.source_git_url, slug)
@@ -83,8 +85,10 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
     except workspace.WorkspaceError as exc:
         raise ServiceError(str(exc)) from exc
 
-    change_id = branch.split("/")[-1][:14] if branch else "c1"
-    nodes = compile_graph(intake, stack, org, change_id=change_id, guardrails=guardrails, cloud=cloud)
+    change_id = intake.cr_ref.lower() if intake.cr_ref else "c1"
+    lessons = governance.lessons_for(org["id"], intake.stack, intake.deploy_target)
+    nodes = compile_graph(intake, stack, org, change_id=change_id, guardrails=guardrails, cloud=cloud, lessons=lessons)
+    applied = {ref for spec in nodes for ref in spec.params.get("lessons", [])}
     dot = to_dot(nodes, intake.name, budget)
     intake_data = {**intake.model_dump(), **extra}
 
@@ -113,12 +117,48 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
             ))
         project_id, run_id = project.id, run.id
     emit_event(run_id, f"Project created at {product_dir} with {len(nodes)} tasks. Budget ${budget:.2f}.")
+    if intake.cr_ref:
+        governance.cr_status(product_dir, intake.cr_ref, "in_progress", actor=actor, run_id=run_id,
+                             note=f"branch {branch}")
+    if applied:
+        governance.mark_applied(applied)
+        governance.append(product_dir, "lessons_applied", f"{len(applied)} lesson(s) from earlier projects applied",
+                          run_id=run_id, actor=actor, detail={"lessons": sorted(applied)})
+        emit_event(run_id, f"Applied {len(applied)} lesson(s) from earlier projects: {', '.join(sorted(applied))}")
     audit.record(actor, "project.create", f"run:{run_id}",
                  {"project": intake.name, "door": intake.door, "target": intake.deploy_target,
                   "harness": intake.harness, "autonomy": intake.autonomy, "guidelines": bool(intake.guidelines_text)})
     if branch:
         emit_event(run_id, f"Working on branch {branch}")
     return {"project_id": project_id, "run_id": run_id, "workspace_path": str(product_dir), "tasks": len(nodes)}
+
+
+def _claim_cr(product_dir: Path, intake: Intake) -> str:
+    """Every change run is a change request (governance.md §2): link a raised CR, or open a new one."""
+    if intake.cr_ref:
+        cr = next((c for c in governance.change_requests(product_dir) if c["ref"] == intake.cr_ref), None)
+        if cr is None:
+            raise ServiceError(f"{intake.cr_ref} is not in the ledger of this product")
+        if cr["status"] not in ("proposed", "failed", "cancelled"):
+            raise ServiceError(f"{intake.cr_ref} is already {cr['status']}")
+        return intake.cr_ref
+    return governance.append(product_dir, "change_request", intake.name, status="proposed",
+                             detail={"change_type": intake.change_type, "description": intake.description[:2000]})
+
+
+def raise_change_request(run_id: int, title: str, description: str, change_type: str, actor: str) -> dict[str, Any]:
+    """Record a change request without starting work (governance.md §2.2)."""
+    with session_scope() as s:
+        run = s.get(Run, run_id)
+        project = s.get(Project, run.project_id) if run else None
+        if project is None:
+            raise ServiceError("Run not found")
+        product_dir = Path(project.workspace_path)
+    ref = governance.append(product_dir, "change_request", title, status="proposed", actor=actor, run_id=run_id,
+                            detail={"change_type": change_type, "description": description[:4000],
+                                    "raised_from_run": run_id})
+    audit.record(actor, "change_request.raise", f"run:{run_id}", {"cr": ref, "title": title})
+    return {"ref": ref, "product": product_dir.name}
 
 
 def project_dict(p: Project) -> dict[str, Any]:
@@ -156,6 +196,10 @@ def node_dict(n: Node) -> dict[str, Any]:
         "task_no": (n.params or {}).get("task_no"),
         "task_loops": (n.params or {}).get("task_loops_used", 0),
         "gate_loops": (n.params or {}).get("loops_used", 0),
+        "playbook": (n.params or {}).get("playbook"),
+        "playbook_source": (n.params or {}).get("playbook_source"),
+        "done_when": (n.params or {}).get("done_when") or [],
+        "instructions": n.instructions if n.handler == "agent" else "",
         "started_at": n.started_at.isoformat() if n.started_at else None,
         "finished_at": n.finished_at.isoformat() if n.finished_at else None,
     }
@@ -206,7 +250,7 @@ def create_ops_run(run_id: int, op: str, environment: str, tag: str | None, acto
     if harness_id != "simulated" and not (readiness and readiness["ready"]):
         raise ServiceError(f"{cloud['name']} is not ready: {readiness['note'] if readiness else 'worker offline'}")
     try:
-        nodes = compile_ops(op, environment, cloud, project.slug, packs.get_stack(project.stack), tag)
+        nodes = compile_ops(op, environment, cloud, project.slug, packs.get_stack(project.stack), tag, org=org)
     except ValueError as exc:
         raise ServiceError(str(exc)) from exc
     with session_scope() as s:

@@ -48,6 +48,20 @@ export default function ReviewPanel({
               <span className="badge waiting">round {a.round}</span>
               <span className="small muted">approver role: {a.approver_role}</span>
             </div>
+            {ev.review_guide && (
+              <div className="alert" style={{ background: "#f6f8ff", borderColor: "#d6defa" }}>
+                <b>What to check</b> <span className="small muted">(review guide: {ev.review_guide.id})</span>
+                {ev.review_guide.note && <p className="small" style={{ margin: "0.25rem 0" }}>{ev.review_guide.note}</p>}
+                <ul className="small" style={{ margin: "0.25rem 0 0", paddingLeft: "1.1rem" }}>
+                  {ev.review_guide.checklist.map((c) => <li key={c}>{c}</li>)}
+                </ul>
+                {ev.review_guide.read.length > 0 && (
+                  <div className="small muted" style={{ marginTop: "0.3rem" }}>
+                    Read: {ev.review_guide.read.map((r) => <code key={r} style={{ marginRight: 6 }}>{r}</code>)}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid grid-3 small">
               <div>
                 <b>{(ev.files || []).length} file(s) changed</b> since the last approval

@@ -167,3 +167,51 @@ class WorkerStatus(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LedgerEntry(Base):
+    """Append-only, hash-chained change and decision ledger per product (governance.md §3)."""
+
+    __tablename__ = "ledger"
+    __table_args__ = (UniqueConstraint("product_path", "seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_path: Mapped[str] = mapped_column(String(500), index=True)
+    product_name: Mapped[str] = mapped_column(String(200), default="")
+    seq: Mapped[int] = mapped_column(Integer)
+    ref: Mapped[str] = mapped_column(String(40))
+    kind: Mapped[str] = mapped_column(String(20))  # baseline|change_request|decision|lessons_applied|release|ops
+    title: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    actor: Mapped[str] = mapped_column(String(200), default="system")
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64))
+
+
+class Lesson(Base):
+    """A lesson learnt, raised automatically from loops and reviews and curated by humans (governance.md §4)."""
+
+    __tablename__ = "lessons"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ref: Mapped[str] = mapped_column(String(20), default="")
+    org_profile: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    signature: Mapped[str] = mapped_column(String(40), index=True)
+    source: Mapped[str] = mapped_column(String(20))  # gate | review | task_loop | manual
+    title: Mapped[str] = mapped_column(String(300))
+    guidance: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[list] = mapped_column(JSON, default=list)
+    playbooks: Mapped[list] = mapped_column(JSON, default=list)
+    scope: Mapped[dict] = mapped_column(JSON, default=dict)  # {} universal | {"cloud": id} | {"stack": id}
+    status: Mapped[str] = mapped_column(String(20), default="proposed")  # proposed | active | retired
+    occurrences: Mapped[int] = mapped_column(Integer, default=1)
+    times_applied: Mapped[int] = mapped_column(Integer, default=0)
+    recurrences: Mapped[int] = mapped_column(Integer, default=0)
+    origin_product: Mapped[str] = mapped_column(String(500), default="")
+    origin_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
