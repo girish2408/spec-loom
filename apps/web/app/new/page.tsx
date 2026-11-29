@@ -59,12 +59,14 @@ export default function NewProject() {
   const [guidelinesName, setGuidelinesName] = useState<string | null>(null);
   const [target, setTarget] = useState("");
   const [targetMode, setTargetMode] = useState<"workspace" | "git">("workspace");
-  const [changeType, setChangeType] = useState<"bug" | "feature">("bug");
+  const [changeType, setChangeType] = useState<"bug" | "feature" | "replatform">("bug");
   const [lanes, setLanes] = useState<string[]>([]);
   const [sourceMode, setSourceMode] = useState<"folder" | "git">("folder");
   const [sourcePath, setSourcePath] = useState("");
   const [sourceGit, setSourceGit] = useState("");
   const [crRef, setCrRef] = useState("");
+  const [cloudLater, setCloudLater] = useState(false);
+  const [candidates, setCandidates] = useState<string[]>([]);
   const [openCrs, setOpenCrs] = useState<OpenCr[]>([]);
   const [lessons, setLessons] = useState<LessonHint[]>([]);
 
@@ -91,7 +93,8 @@ export default function NewProject() {
     if (!cr) return;
     setName((n) => n || cr.title);
     setDescription((d) => d || cr.detail.description || "");
-    if (cr.detail.change_type === "bug" || cr.detail.change_type === "feature") setChangeType(cr.detail.change_type);
+    if (cr.detail.change_type === "bug" || cr.detail.change_type === "feature" || cr.detail.change_type === "replatform")
+      setChangeType(cr.detail.change_type);
   }, [crRef, openCrs]);
 
   useEffect(() => {
@@ -133,6 +136,9 @@ export default function NewProject() {
     region: region.trim() || null,
     guidelines_text: guidelines,
     guidelines_name: guidelinesName,
+    ...(door !== "change" && deployTarget === "local" && cloudLater
+      ? { cloud_decision: "deferred", cloud_candidates: candidates }
+      : {}),
     ...(door === "change"
       ? { target_product: target.trim(), change_type: changeType, affected_lanes: lanes, cr_ref: crRef || null }
       : {}),
@@ -314,6 +320,16 @@ export default function NewProject() {
                     <b>✨ Feature</b>
                     CR approval before any code, then merge approval
                   </button>
+                  <button
+                    className={`choice ${changeType === "replatform" ? "on" : ""}`}
+                    onClick={() => {
+                      setChangeType("replatform");
+                      if (deployTarget === "local") setDeployTarget(meta?.clouds.find((c) => c.id !== "local")?.id || "azure");
+                    }}
+                  >
+                    <b>☁ Move to cloud</b>
+                    Take the deferred cloud decision: plan + cost approval, infra code, adapters, deploy
+                  </button>
                 </div>
               </>
             )}
@@ -419,6 +435,33 @@ export default function NewProject() {
                 </div>
               )}
             </div>
+            {deployTarget === "local" && door !== "change" && (
+              <div className="field">
+                <label className="row" style={{ gap: "0.5rem", cursor: "pointer" }}>
+                  <input type="checkbox" checked={cloudLater} onChange={(e) => setCloudLater(e.target.checked)} style={{ width: "auto" }} />
+                  <b>I will choose the cloud later</b>
+                </label>
+                <small className="muted">
+                  SpecLoom builds it portable: only building blocks every candidate cloud offers (PostgreSQL, Redis,
+                  S3-style files, containers, OIDC, OpenTelemetry), cloud code only in adapters, and an infra plan that
+                  compares the cost on each candidate. Moving later is one “☁ Move to cloud” change request.
+                </small>
+                {cloudLater && (
+                  <div className="row" style={{ marginTop: "0.4rem" }}>
+                    <span className="small">Candidates (none = all):</span>
+                    {meta?.clouds.filter((c) => c.id !== "local").map((c) => (
+                      <button
+                        key={c.id}
+                        className={`choice ${candidates.includes(c.id) ? "on" : ""}`}
+                        onClick={() => setCandidates((x) => (x.includes(c.id) ? x.filter((y) => y !== c.id) : [...x, c.id]))}
+                      >
+                        {CLOUD_ICON[c.id] || "☁"} {c.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {deployTarget !== "local" && (
               <label className="field">
                 <span>Region (optional)</span>
@@ -549,7 +592,7 @@ export default function NewProject() {
                 <tr><th>Stack</th><td>{packs?.stacks.find((s) => s.id === stack)?.name}</td></tr>
                 <tr><th>Guardrails</th><td>{packs?.guardrails.find((g) => g.id === guardrails)?.name}</td></tr>
                 <tr><th>Autonomy</th><td>{autonomy}</td></tr>
-                <tr><th>Deploy to</th><td>{cloud?.name}{region ? ` · ${region}` : ""}</td></tr>
+                <tr><th>Deploy to</th><td>{cloud?.name}{region ? ` · ${region}` : ""}{deployTarget === "local" && cloudLater && door !== "change" ? ` — cloud decided later (${candidates.length ? candidates.join(", ") : "any"}); built portable` : ""}</td></tr>
                 <tr><th>Your guidelines</th><td>{guidelines.trim() ? `${guidelinesName || "Pasted text"} — becomes task T00 + checks` : "None — default guardrail pack"}</td></tr>
                 <tr><th>Harness</th><td>{selectedHarness?.label}</td></tr>
                 <tr><th>Budget cap</th><td>${Math.min(...caps)} <span className="small muted">(lowest of your budget, Org Profile and guardrail pack)</span></td></tr>

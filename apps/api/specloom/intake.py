@@ -11,6 +11,7 @@ Door = Literal["new", "change", "adopt"]
 Platform = Literal["web", "ios", "android", "api", "desktop"]
 Autonomy = Literal["L0", "L1", "L2", "L3"]
 DeployTarget = Literal["local", "railway", "azure", "aws", "gcp"]
+Cloud = Literal["railway", "azure", "aws", "gcp"]
 
 _GIT_URL = re.compile(r"^(https://|git@)[\w.@:/\-~]+(\.git)?/?$")
 
@@ -34,10 +35,13 @@ class Intake(BaseModel):
     region: str | None = Field(default=None, max_length=40, pattern=r"^[a-z0-9-]+$")
     guidelines_text: str = Field(default="", max_length=60000)
     guidelines_name: str | None = Field(default=None, max_length=200)
+    # Cloud decided later (portability.md): run here now, keep the architecture portable across the candidates
+    cloud_decision: Literal["decided", "deferred"] = "decided"
+    cloud_candidates: list[Cloud] = Field(default_factory=list)
 
     # Door B — change request
     target_product: str | None = None  # product folder name inside the workspace, or a Git URL
-    change_type: Literal["bug", "feature"] | None = None
+    change_type: Literal["bug", "feature", "replatform"] | None = None  # replatform = move to the chosen cloud
     affected_lanes: list[str] = Field(default_factory=list)
     cr_ref: str | None = Field(default=None, pattern=r"^CR-\d{3,}$")  # a raised change request this run delivers
 
@@ -64,7 +68,11 @@ class Intake(BaseModel):
             if not self.target_product:
                 raise ValueError("Choose the product to change")
             if not self.change_type:
-                raise ValueError("Say whether this is a bug or a feature")
+                raise ValueError("Say whether this is a bug, a feature or a move to cloud")
+            if self.change_type == "replatform" and self.deploy_target == "local":
+                raise ValueError("Moving to cloud needs a cloud: pick Azure, AWS, Google Cloud or Railway")
+            if self.cloud_decision == "deferred":
+                raise ValueError("'Decide the cloud later' is set when the product is created, not on a change")
             if len(self.description.strip()) < 10:
                 raise ValueError("Describe the change in at least 10 characters")
         elif self.door == "adopt":
@@ -72,6 +80,8 @@ class Intake(BaseModel):
                 raise ValueError("Give the existing app as a folder or a Git URL")
             if self.source_git_url and not _GIT_URL.match(self.source_git_url):
                 raise ValueError("Git URL must start with https:// or git@")
+        if self.cloud_decision == "deferred" and self.deploy_target != "local":
+            raise ValueError("While the cloud is decided later, the product runs on this computer (deploy target local)")
         if self.target_product and self.target_product.startswith(("https://", "git@")):
             if not _GIT_URL.match(self.target_product):
                 raise ValueError("Target Git URL is not valid")

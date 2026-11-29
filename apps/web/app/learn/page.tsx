@@ -13,6 +13,7 @@ const SECTIONS = [
   ["board", "Reading the live board"],
   ["approvals", "Approvals and autonomy"],
   ["governance", "Change requests, ledger & lessons"],
+  ["cloud-later", "Choosing the cloud later"],
   ["outputs", "Where your product goes"],
   ["harness", "Choosing an AI harness"],
   ["company", "Making it follow your company's rules"],
@@ -376,6 +377,21 @@ export default function Learn() {
                 activates the good ones; from then on they are added to the matching task of every new project. The
                 wizard tells you how many will be applied before you launch.
               </li>
+            </ol>
+          </section>
+
+          <section id="cloud-later" className="card">
+            <h2>Choosing the cloud later</h2>
+            <p>
+              Not sure yet whether it goes to Azure, AWS or Google Cloud? Pick <b>This computer</b> and tick{" "}
+              <b>I will choose the cloud later</b>. SpecLoom then decides everything that does not depend on the cloud
+              now, and keeps the cloud decision cheap:
+            </p>
+            <ol>
+              <li>Only building blocks every candidate offers as a managed service: PostgreSQL, Redis, S3-style files, containers, OIDC sign-in, OpenTelemetry.</li>
+              <li>Files, queues and messaging sit behind small interfaces with a local adapter; cloud code is allowed only in <code>adapters/</code> folders, and a gate checks it.</li>
+              <li>The infra plan compares the same resources and their monthly cost on each candidate, so you choose on numbers.</li>
+              <li>When you decide, start a <b>☁ Move to cloud</b> change request: approve the plan and cost, SpecLoom writes the infrastructure code and the cloud adapters, deploys, and records the decision in the ledger. Features, data and APIs stay the same.</li>
             </ol>
           </section>
 

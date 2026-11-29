@@ -70,6 +70,7 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
         elif intake.door == "change":
             assert intake.target_product
             product_dir = workspace.resolve_target(intake.target_product)
+            intake = _cloud_rules_for_change(product_dir, intake)
             cr_ref = _claim_cr(product_dir, intake)
             intake = intake.model_copy(update={"cr_ref": cr_ref})
             branch = f"change/{cr_ref.lower()}-{datetime.now(UTC):%m%d%H%M%S}-{slug}"[:120]
@@ -117,6 +118,14 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
             ))
         project_id, run_id = project.id, run.id
     emit_event(run_id, f"Project created at {product_dir} with {len(nodes)} tasks. Budget ${budget:.2f}.")
+    if intake.cloud_decision == "deferred" and intake.door != "change":
+        from .portability import CLOUD_NAMES, candidates
+
+        clouds = candidates(intake.cloud_candidates, guardrails)
+        governance.append(product_dir, "decision",
+                          f"Cloud decision deferred (candidates: {', '.join(CLOUD_NAMES[c] for c in clouds)})",
+                          status="open", actor=actor, run_id=run_id,
+                          detail={"cloud_decision": "deferred", "candidates": clouds})
     if intake.cr_ref:
         governance.cr_status(product_dir, intake.cr_ref, "in_progress", actor=actor, run_id=run_id,
                              note=f"branch {branch}")
@@ -131,6 +140,17 @@ def create_project(intake: Intake, actor: str = "local-admin") -> dict[str, Any]
     if branch:
         emit_event(run_id, f"Working on branch {branch}")
     return {"project_id": project_id, "run_id": run_id, "workspace_path": str(product_dir), "tasks": len(nodes)}
+
+
+def _cloud_rules_for_change(product_dir: Path, intake: Intake) -> Intake:
+    """A product whose cloud is still undecided stays portable and local until a 'Move to cloud' CR (portability.md)."""
+    status = governance.cloud_status(product_dir)
+    if not status["deferred"] or intake.change_type == "replatform":
+        return intake
+    if intake.deploy_target != "local":
+        raise ServiceError("This product's cloud is not chosen yet. Start a 'Move to cloud' change request first, or "
+                           "deploy this change to 'This computer'.")
+    return intake.model_copy(update={"cloud_decision": "deferred", "cloud_candidates": status["candidates"]})
 
 
 def _claim_cr(product_dir: Path, intake: Intake) -> str:

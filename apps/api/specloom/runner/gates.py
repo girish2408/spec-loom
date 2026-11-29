@@ -247,6 +247,10 @@ async def _finalize(ctx: GateContext, emit: Emit) -> GateResult:
     governance.append(ctx.product_dir, "release", f"Release v{new}" + (f" for {cr}" if cr else ""),
                       ref=f"REL-{new}", status="released", run_id=ctx.run_id,
                       detail={"version": new, "environments": urls, "change_request": cr})
+    if cloud := ctx.params.get("replatform"):  # portability.md §4.7: the deferred cloud decision is now taken
+        governance.append(ctx.product_dir, "decision", f"Cloud decision: {ctx.params.get('replatform_name', cloud)}",
+                          status="decided", run_id=ctx.run_id,
+                          detail={"cloud_decision": "decided", "cloud": cloud, "change_request": cr})
     if cr:
         governance.cr_status(ctx.product_dir, cr, "delivered", run_id=ctx.run_id, note=f"released in v{new}")
     await asyncio.to_thread(governance.export_to_product, ctx.product_dir, ctx.run_id)
@@ -254,6 +258,18 @@ async def _finalize(ctx: GateContext, emit: Emit) -> GateResult:
     await asyncio.to_thread(workspace.git, ctx.product_dir, "tag", "-f", f"v{new}")
     await emit("info", f"Product at spec v{new}, tagged v{new}; ledger and lessons learnt written to docs/governance/")
     return GateResult(True, f"Released spec v{new}")
+
+
+async def _portability(ctx: GateContext, emit: Emit) -> GateResult:
+    """Cloud decided later: cloud SDKs only inside adapter paths (portability.md §2.3)."""
+    from .. import portability
+
+    findings = await asyncio.to_thread(portability.scan, ctx.product_dir)
+    if findings:
+        return GateResult(False, "Cloud-specific code outside adapters (move it behind the interface in an "
+                                 "adapters/ folder):\n" + "\n".join(f"- {f}" for f in findings[:40]))
+    await emit("info", "No cloud-specific code outside adapters")
+    return GateResult(True, "Portable: cloud code only in adapters and infra/")
 
 
 async def _requirements_baseline(ctx: GateContext, emit: Emit) -> GateResult:
@@ -610,4 +626,5 @@ _GATES = {
     "finalize": _finalize,
     "requirements_baseline": _requirements_baseline,
     "baseline_intact": _baseline_intact,
+    "portability": _portability,
 }

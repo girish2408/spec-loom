@@ -40,3 +40,8 @@ here means rework everywhere, which is why this task runs on the strongest model
 - Microservices for a three-feature product. Choose the simplest architecture that meets the NFRs.
 - Picking a technology outside the company stack because it is "better". Write an ADR or don't.
 - A deployment section that ignores the guardrails' allowed services and regions.
+
+## When the cloud is decided later
+The run context then carries the portability catalogue for the candidate clouds. Design only with those
+building blocks, put files, queues and messaging behind interfaces with a local adapter, add `## Portability`
+to architecture.md and an ADR "Cloud decision deferred". See docs/specs/portability.md in SpecLoom.

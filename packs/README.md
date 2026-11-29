@@ -8,6 +8,7 @@ Everything SpecLoom does that a company might want to change lives here, as YAML
 | `stacks/` | The company standard stack, folder layout, lint/test command per lane | YAML |
 | `guardrails/` | Allowed clouds/regions/services, security rules, policy checks, steering text | YAML + markdown |
 | `clouds/` | Deployment targets and how to deploy and verify on each | YAML |
+| `portability/` | For "cloud decided later": the building blocks every cloud offers, adapter folders, cloud-SDK patterns | YAML |
 | `playbooks/` | **How each task does its job**: steps, files to read, templates, required headings, definition of done | markdown |
 | `templates/` | The skeleton of every document a product gets (BRD, NFR, PRD, ADR, threat model, runbook, …) | markdown |
 | `roles/` | Who each agent is (business analyst, solution architect, code reviewer, …) | markdown |

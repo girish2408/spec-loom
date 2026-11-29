@@ -106,6 +106,9 @@ Per-door graphs:
 9. **Governance.** Requirements baseline (`g.req_baseline`, `g.baseline_intact`, finalize drift check), change
    requests (`a.cr`), the per-product ledger and the lessons-learnt library are specified in
    [governance.md](governance.md). Lessons are matched to tasks by playbook id in `apply_playbooks()`.
+10. **Cloud decided later.** `_apply_portability()` adds the portability catalogue to T05/T07/T11/build tasks and the
+   `g.portable` gate; `_graph_replatform()` builds the "Move to cloud" change request. See
+   [portability.md](portability.md).
 
 ## 5. Harness Adapter interface
 ```python

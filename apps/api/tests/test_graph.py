@@ -91,7 +91,7 @@ def test_new_door_is_a_19_task_spine():
 def test_intake_validation_messages():
     with pytest.raises(ValueError, match="20 characters"):
         Intake(door="new", name="X1", description="too short")
-    with pytest.raises(ValueError, match="bug or a feature"):
+    with pytest.raises(ValueError, match="a bug, a feature or a move to cloud"):
         Intake(door="change", name="X1", description="something is broken here", target_product="p")
     with pytest.raises(ValueError, match="folder or a Git URL"):
         Intake(door="adopt", name="X1")
