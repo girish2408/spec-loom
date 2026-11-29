@@ -1,0 +1,13 @@
+**/node_modules
+**/.next
+apps/web/out
+apps/api/dist
+apps/api/build
+apps/api/specloom/_bundle
+**/__pycache__
+**/.venv
+.git
+workspace
+*.db
+.env
+.env.*
