@@ -9,6 +9,10 @@ updates:
   - package-ecosystem: npm
     directory: /apps/web
     schedule: { interval: weekly }
+    ignore:
+      # TypeScript 7 (native compiler) breaks `next build`; revisit when Next.js supports it.
+      - dependency-name: typescript
+        versions: [">=7"]
     groups:
       security: { applies-to: security-updates, patterns: ["*"] }
   - package-ecosystem: npm
