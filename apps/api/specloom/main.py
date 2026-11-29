@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sse_starlette.sse import EventSourceResponse
 
-from . import __version__, audit, governance, packs, service, workspace
+from . import __version__, audit, governance, packs, service, tenancy, workspace
 from .auth import Principal, auth_mode, hash_token, new_token, principal, require
 from .config import get_settings
 from .db import init_engine, session_scope
@@ -88,6 +88,24 @@ admin = require("admin")
 architect = require("architect")
 
 
+def _run_access(role: str):
+    """Role check plus tenant isolation for every /runs/{run_id} endpoint (tenancy.py)."""
+    check = require(role)
+
+    def dependency(request: Request) -> Principal:
+        who = check(request)
+        run_id = request.path_params.get("run_id")
+        if run_id is not None and not who.can_see(tenancy.run_tenant(int(run_id))):
+            raise HTTPException(404, "Run not found")
+        return who
+
+    return dependency
+
+
+run_viewer = _run_access("viewer")
+run_requester = _run_access("requester")
+
+
 # ---------------------------------------------------------------- identity
 
 
@@ -99,20 +117,31 @@ def health() -> dict[str, str]:
 @app.get("/auth/me")
 def me(request: Request) -> dict:
     who = principal(request)
-    return {"subject": who.subject, "roles": sorted(who.roles), "mode": who.mode}
+    info = tenancy.get(who.tenant) if tenancy.multi() else None
+    return {"subject": who.subject, "roles": sorted(who.roles), "mode": who.mode, "tenant": who.tenant,
+            "tenant_name": (info or {}).get("name"), "tenancy": "multi" if tenancy.multi() else "single",
+            "platform_admin": who.platform}
 
 
 class TokenRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     subject: str = Field(min_length=2, max_length=200)
     roles: list[str] = Field(min_length=1)
+    tenant: str | None = Field(default=None, max_length=40)
 
 
 @app.post("/auth/tokens", status_code=201)
 def create_token(body: TokenRequest, who: Principal = Depends(admin)) -> dict:
+    tenant = body.tenant or who.tenant
+    if tenant != who.tenant and not who.platform:
+        raise HTTPException(403, "Only a platform admin can create tokens for another organisation")
+    if tenant != "default" and tenancy.get(tenant) is None:
+        raise HTTPException(404, f"No organisation '{tenant}'")
+    if "platform-admin" in body.roles and not who.platform:
+        raise HTTPException(403, "Only a platform admin can grant platform-admin")
     token = new_token()
     with session_scope() as s:
-        row = ApiToken(name=body.name, subject=body.subject, roles=sorted(set(body.roles)),
+        row = ApiToken(name=body.name, subject=body.subject, roles=sorted(set(body.roles)), tenant=tenant,
                        token_hash=hash_token(token), created_by=who.subject)
         s.add(row)
         s.flush()
@@ -122,12 +151,14 @@ def create_token(body: TokenRequest, who: Principal = Depends(admin)) -> dict:
 
 
 @app.get("/auth/tokens")
-def list_tokens(_: Principal = Depends(admin)) -> list[dict]:
+def list_tokens(who: Principal = Depends(admin)) -> list[dict]:
     with session_scope() as s:
+        rows = [t for t in s.scalars(select(ApiToken).order_by(ApiToken.id)) if who.can_see(t.tenant)]
         return [{"id": t.id, "name": t.name, "subject": t.subject, "roles": t.roles, "created_by": t.created_by,
+                 "tenant": t.tenant,
                  "created_at": t.created_at.isoformat(),
                  "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
-                 "revoked": t.revoked_at is not None} for t in s.scalars(select(ApiToken).order_by(ApiToken.id))]
+                 "revoked": t.revoked_at is not None} for t in rows]
 
 
 @app.post("/auth/tokens/{token_id}/revoke")
@@ -156,6 +187,8 @@ def meta(_: Principal = Depends(viewer)) -> dict:
         "auth_mode": auth_mode(),
         "embedded_worker": embedded_worker(),
         "worker_online": caps.get("worker_online", False),
+        "workers_online": caps.get("workers_online", 1 if caps.get("worker_online") else 0),
+        "tenancy": "multi" if tenancy.multi() else "single",
         "sandbox": caps.get("sandbox", {"mode": "unknown", "secure": False}),
         "webhook": caps.get("webhook", False),
         "harnesses": caps.get("harnesses", []),
@@ -193,8 +226,9 @@ def guardrail_detail(pack_id: str, _: Principal = Depends(viewer)) -> dict:
 
 
 @app.get("/workspace")
-def workspace_listing(_: Principal = Depends(viewer)) -> dict:
-    return {"products": workspace.list_products(), "sources": workspace.list_sources()}
+def workspace_listing(who: Principal = Depends(viewer)) -> dict:
+    with tenancy.use(who.tenant):
+        return {"products": workspace.list_products(), "sources": workspace.list_sources()}
 
 
 # ---------------------------------------------------------------- intake & projects
@@ -205,13 +239,13 @@ def _validation_message(exc: ValidationError) -> str:
 
 
 @app.post("/intake/review")
-async def intake_review(request: Request, _: Principal = Depends(requester)) -> dict:
+async def intake_review(request: Request, who: Principal = Depends(requester)) -> dict:
     try:
         intake = Intake.model_validate(await request.json())
     except ValidationError as exc:
         raise HTTPException(422, _validation_message(exc)) from exc
     result = review(intake)
-    lessons = governance.lessons_for(intake.org_profile, intake.stack, intake.deploy_target)
+    lessons = governance.lessons_for(intake.org_profile, intake.stack, intake.deploy_target, who.tenant)
     result["lessons"] = [{"ref": x["ref"], "title": x["title"], "playbooks": x["playbooks"]} for x in lessons]
     return result
 
@@ -223,16 +257,18 @@ async def create_project(request: Request, who: Principal = Depends(requester)) 
     except ValidationError as exc:
         raise HTTPException(422, _validation_message(exc)) from exc
     try:
-        return await asyncio.to_thread(service.create_project, intake, who.subject)
+        return await asyncio.to_thread(service.create_project, intake, who.subject, who.tenant)
     except service.ServiceError as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/projects")
-def projects(_: Principal = Depends(viewer)) -> list[dict]:
+def projects(who: Principal = Depends(viewer)) -> list[dict]:
     with session_scope() as s:
         out = []
         for p in s.scalars(select(Project).order_by(Project.id.desc())):
+            if tenancy.multi() and p.tenant != who.tenant:  # platform admins see their own tenant here too
+                continue
             runs = list(s.scalars(select(Run).where(Run.project_id == p.id).order_by(Run.id.desc())))
             out.append({**service.project_dict(p), "runs": [service.run_dict(r) for r in runs]})
         return out
@@ -242,7 +278,7 @@ def projects(_: Principal = Depends(viewer)) -> list[dict]:
 
 
 @app.get("/runs/{run_id}")
-def run_detail(run_id: int, _: Principal = Depends(viewer)) -> dict:
+def run_detail(run_id: int, _: Principal = Depends(run_viewer)) -> dict:
     detail = service.get_run_detail(run_id)
     if detail is None:
         raise HTTPException(404, "Run not found")
@@ -254,7 +290,7 @@ class RunAction(BaseModel):
 
 
 @app.post("/runs/{run_id}/actions")
-def run_action(run_id: int, body: RunAction, who: Principal = Depends(requester)) -> dict:
+def run_action(run_id: int, body: RunAction, who: Principal = Depends(run_requester)) -> dict:
     detail = service.get_run_detail(run_id)
     if detail is None:
         raise HTTPException(404, "Run not found")
@@ -281,6 +317,8 @@ class OpsRequest(BaseModel):
 @app.post("/runs/{run_id}/ops", status_code=201)
 def run_ops(run_id: int, body: OpsRequest, request: Request) -> dict:
     who = principal(request)
+    if not who.can_see(tenancy.run_tenant(run_id)):
+        raise HTTPException(404, "Run not found")
     if not who.has("release-manager"):
         raise HTTPException(403, "Rollback and destroy need the 'release-manager' or 'admin' role")
     try:
@@ -292,7 +330,7 @@ def run_ops(run_id: int, body: OpsRequest, request: Request) -> dict:
 
 
 @app.get("/runs/{run_id}/dot", response_class=PlainTextResponse)
-def run_dot(run_id: int, _: Principal = Depends(viewer)) -> str:
+def run_dot(run_id: int, _: Principal = Depends(run_viewer)) -> str:
     with session_scope() as s:
         run = s.get(Run, run_id)
         if run is None:
@@ -302,7 +340,7 @@ def run_dot(run_id: int, _: Principal = Depends(viewer)) -> str:
 
 @app.get("/runs/{run_id}/events/list")
 def events_list(run_id: int, after: int = 0, limit: int = Query(500, le=2000),
-                _: Principal = Depends(viewer)) -> list[dict]:
+                _: Principal = Depends(run_viewer)) -> list[dict]:
     return _events(run_id, after, limit)
 
 
@@ -320,7 +358,7 @@ def _events(run_id: int, after: int, limit: int = 500) -> list[dict]:
 
 @app.get("/runs/{run_id}/events")
 async def events_stream(run_id: int, request: Request, after: int = 0,
-                        _: Principal = Depends(viewer)) -> EventSourceResponse:
+                        _: Principal = Depends(run_viewer)) -> EventSourceResponse:
     async def gen():
         last = after
         idle = 0
@@ -338,13 +376,13 @@ async def events_stream(run_id: int, request: Request, after: int = 0,
 
 
 @app.get("/runs/{run_id}/files")
-def run_files(run_id: int, _: Principal = Depends(viewer)) -> dict:
+def run_files(run_id: int, _: Principal = Depends(run_viewer)) -> dict:
     path = _product_path(run_id)
     return {"workspace_path": str(path), "files": workspace.list_spec_files(path)}
 
 
 @app.get("/runs/{run_id}/file", response_class=PlainTextResponse)
-def run_file(run_id: int, path: str, _: Principal = Depends(viewer)) -> str:
+def run_file(run_id: int, path: str, _: Principal = Depends(run_viewer)) -> str:
     try:
         return workspace.read_product_file(_product_path(run_id), path)
     except workspace.WorkspaceError as exc:
@@ -352,7 +390,7 @@ def run_file(run_id: int, path: str, _: Principal = Depends(viewer)) -> str:
 
 
 @app.get("/runs/{run_id}/deployment")
-def run_deployment(run_id: int, _: Principal = Depends(viewer)) -> dict:
+def run_deployment(run_id: int, _: Principal = Depends(run_viewer)) -> dict:
     from .runner.gates import output_urls, read_outputs
 
     product = _product_path(run_id)
@@ -395,7 +433,7 @@ def decide(approval_id: int, body: Decision, request: Request) -> dict:
         raise HTTPException(422, "A comment is required when requesting changes or rejecting")
     with session_scope() as s:
         appr = s.get(Approval, approval_id)
-        if appr is None:
+        if appr is None or not who.can_see(tenancy.run_tenant(appr.run_id)):
             raise HTTPException(404, "Approval not found")
         if not who.has(appr.approver_role):
             raise HTTPException(403, f"Only '{appr.approver_role}' (or admin) can decide this approval")
@@ -439,11 +477,11 @@ class KeyIn(BaseModel):
 
 
 @app.get("/settings/keys")
-def list_keys(_: Principal = Depends(admin)) -> dict:
+def list_keys(who: Principal = Depends(admin)) -> dict:
     from . import secrets_store
 
     caps = service.capabilities()
-    return {"stored": secrets_store.listing(), "allowed": secrets_store.allowed_names(),
+    return {"stored": secrets_store.listing(who.tenant), "tenant": who.tenant, "allowed": secrets_store.allowed_names(),
             "can_store": bool(caps.get("secret_public_key")),
             "note": None if caps.get("secret_public_key") else
             "The worker has no SPECLOOM_SECRET_KEY (or is offline), so keys cannot be stored yet."}
@@ -457,7 +495,7 @@ def put_key(name: str, body: KeyIn, who: Principal = Depends(admin)) -> dict:
     if not public:
         raise HTTPException(409, "The worker cannot receive keys yet (no SPECLOOM_SECRET_KEY, or offline)")
     try:
-        secrets_store.put(name, body.value, who.subject, public)
+        secrets_store.put(name, body.value, who.subject, public, who.tenant)
     except secrets_store.SecretError as exc:
         raise HTTPException(400, str(exc)) from exc
     if embedded_worker():
@@ -470,7 +508,7 @@ def put_key(name: str, body: KeyIn, who: Principal = Depends(admin)) -> dict:
 def delete_key(name: str, who: Principal = Depends(admin)) -> dict:
     from . import secrets_store
 
-    if not secrets_store.delete(name):
+    if not secrets_store.delete(name, who.tenant):
         raise HTTPException(404, "No such key")
     if embedded_worker():
         secrets_store.load_into_env()
@@ -481,22 +519,24 @@ def delete_key(name: str, who: Principal = Depends(admin)) -> dict:
 # ---------------------------------------------------------------- governance (governance.md)
 
 
-def _ledger_product(product: str) -> str:
-    match = next((p for p in governance.products() if product in (p["folder"], p["product_path"])), None)
+def _ledger_product(product: str, who: Principal) -> str:
+    scope = who.tenant if tenancy.multi() else None
+    match = next((p for p in governance.products(scope) if product in (p["folder"], p["product_path"])), None)
     if match is None:
         raise HTTPException(404, f"No ledger for product '{product}'")
     return match["product_path"]
 
 
 @app.get("/governance/products")
-def governance_products(_: Principal = Depends(viewer)) -> list[dict]:
+def governance_products(who: Principal = Depends(viewer)) -> list[dict]:
+    scope = who.tenant if tenancy.multi() else None
     return [{k: v for k, v in p.items() if k != "product_path"} | {"product": p["folder"]}
-            for p in governance.products()]
+            for p in governance.products(scope)]
 
 
 @app.get("/governance/ledger")
-def governance_ledger(product: str, _: Principal = Depends(viewer)) -> dict:
-    path = _ledger_product(product)
+def governance_ledger(product: str, who: Principal = Depends(viewer)) -> dict:
+    path = _ledger_product(product, who)
     return {"product": Path(path).name, "verify": governance.verify(path), "entries": governance.entries(path),
             "change_requests": governance.change_requests(path)}
 
@@ -508,7 +548,7 @@ class ChangeRequestIn(BaseModel):
 
 
 @app.post("/runs/{run_id}/change-requests", status_code=201)
-def raise_change_request(run_id: int, body: ChangeRequestIn, who: Principal = Depends(requester)) -> dict:
+def raise_change_request(run_id: int, body: ChangeRequestIn, who: Principal = Depends(run_requester)) -> dict:
     try:
         return service.raise_change_request(run_id, body.title, body.description, body.change_type, who.subject)
     except service.ServiceError as exc:
@@ -516,13 +556,13 @@ def raise_change_request(run_id: int, body: ChangeRequestIn, who: Principal = De
 
 
 @app.get("/lessons")
-def lessons(org: str | None = None, status: str | None = None, _: Principal = Depends(viewer)) -> list[dict]:
-    return governance.list_lessons(org, status)
+def lessons(org: str | None = None, status: str | None = None, who: Principal = Depends(viewer)) -> list[dict]:
+    return governance.list_lessons(org, status, who.tenant)
 
 
 @app.get("/lessons/export", response_class=PlainTextResponse)
-def lessons_export(org: str | None = None, _: Principal = Depends(viewer)) -> str:
-    return governance.export_markdown(org)
+def lessons_export(org: str | None = None, who: Principal = Depends(viewer)) -> str:
+    return governance.export_markdown(org, who.tenant)
 
 
 class LessonIn(BaseModel):
@@ -541,13 +581,16 @@ class LessonPatch(BaseModel):
 
 @app.post("/lessons", status_code=201)
 def add_lesson(body: LessonIn, who: Principal = Depends(architect)) -> dict:
-    lesson = governance.create_manual(body.org_profile, body.title, body.guidance, body.playbooks, who.subject)
+    lesson = governance.create_manual(body.org_profile, body.title, body.guidance, body.playbooks, who.subject,
+                                      tenant=who.tenant)
     audit.record(who.subject, "lesson.create", lesson["ref"], {"title": body.title})
     return lesson
 
 
 @app.patch("/lessons/{lesson_id}")
 def edit_lesson(lesson_id: int, body: LessonPatch, who: Principal = Depends(architect)) -> dict:
+    if governance.lesson_tenant(lesson_id) not in (who.tenant,):
+        raise HTTPException(404, "Lesson not found")
     try:
         lesson = governance.update_lesson(lesson_id, who.subject, body.status, body.title, body.guidance,
                                           body.playbooks)
@@ -557,12 +600,49 @@ def edit_lesson(lesson_id: int, body: LessonPatch, who: Principal = Depends(arch
     return lesson
 
 
+# ---------------------------------------------------------------- tenants (tenancy.py)
+
+
+class TenantIn(BaseModel):
+    slug: str = Field(min_length=3, max_length=40)
+    name: str = Field(min_length=2, max_length=200)
+    org_profile: str = "default"
+    monthly_budget_usd: float | None = Field(default=None, ge=0)
+    email_domains: list[str] = Field(default_factory=list, max_length=20)
+
+
+def _platform(request: Request) -> Principal:
+    who = principal(request)
+    if not who.platform:
+        raise HTTPException(403, "This needs a platform admin")
+    return who
+
+
+@app.get("/tenants")
+def tenants(who: Principal = Depends(viewer)) -> list[dict]:
+    if who.platform:
+        return tenancy.listing()
+    return [t for t in [tenancy.get(who.tenant)] if t]
+
+
+@app.post("/tenants", status_code=201)
+def create_tenant(body: TenantIn, who: Principal = Depends(_platform)) -> dict:
+    try:
+        packs.get_org_profile(body.org_profile)
+        created = tenancy.create(body.slug, body.name, who.subject, body.org_profile, body.monthly_budget_usd,
+                                 body.email_domains)
+    except (tenancy.TenancyError, packs.PackError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    audit.record(who.subject, "tenant.create", f"tenant:{body.slug}", {"name": body.name}, tenant=body.slug)
+    return created
+
+
 # ---------------------------------------------------------------- audit & metrics
 
 
 @app.get("/audit")
-def audit_log(limit: int = Query(500, le=5000), _: Principal = Depends(admin)) -> list[dict]:
-    return audit.entries(limit)
+def audit_log(limit: int = Query(500, le=5000), who: Principal = Depends(admin)) -> list[dict]:
+    return audit.entries(limit, None if (who.platform or not tenancy.multi()) else who.tenant)
 
 
 @app.get("/audit/verify")

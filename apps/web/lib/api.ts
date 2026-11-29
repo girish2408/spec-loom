@@ -9,12 +9,30 @@ export type Meta = {
   auth_mode: "none" | "token" | "proxy";
   embedded_worker: boolean;
   worker_online: boolean;
+  workers_online?: number;
+  tenancy?: "single" | "multi";
   sandbox: { mode: string; secure: boolean; image?: string; engine?: string; runtime?: string; image_status?: string };
   webhook: boolean;
   harnesses: Harness[];
   clouds: CloudReady[];
 };
-export type Me = { subject: string; roles: string[]; mode: string };
+export type Me = {
+  subject: string;
+  roles: string[];
+  mode: string;
+  tenant?: string;
+  tenant_name?: string | null;
+  tenancy?: "single" | "multi";
+  platform_admin?: boolean;
+};
+export type TenantRow = {
+  slug: string;
+  name: string;
+  org_profile: string;
+  monthly_budget_usd: number | null;
+  email_domains: string[];
+  spent_this_month_usd: number;
+};
 export type CloudReady = {
   id: string;
   name: string;

@@ -9,9 +9,11 @@ infrastructure, security and coding rules as automated gates.
 
 Everything is driven from a web portal. Users never need a terminal.
 
-> Status: **v0.3 — enterprise preview.** Separate control and execution planes, a sandbox per task, SSO/roles,
-> audit log, environments with promotion, rollback and destroy, reviews with request-changes, metrics and a benchmark suite.
-> Runs on one machine or one VM; a hosted control plane with customer-side workers is next.
+> Status: **v0.6 — enterprise preview.** Install with `pip install spec-loom` or `npx spec-loom up`. Separate control
+> and execution planes, SpecLoom's own sandbox engine (no host Docker socket), sealed keys, SSO/roles, several
+> companies per install, several workers with fail-over, audit log and ledger, environments with promotion, rollback
+> and destroy, prompt-injection defences, and a scored benchmark. Not yet proven with real models at scale —
+> run `benchmarks/run.py` against your own ideas.
 
 ---
 
@@ -57,25 +59,36 @@ A real run is refused up front if the chosen cloud's credentials or CLI are miss
 | **B · Change request** | A bug or feature for a SpecLoom-built product | A branch with the fix, regression tests and a new spec version; auto-merged when all tests pass |
 | **C · Adopt existing app** | A local folder or Git URL | A new folder with the app migrated to your company standard stack; original untouched |
 
-## Quick start (5 minutes)
+## Install (pick one)
 
-Requirements: Docker Desktop (or Docker Engine + Compose v2), 8 GB RAM.
+| | Command | Needs | What you get |
+|---|---|---|---|
+| **pip** | `pip install spec-loom` → `specloom start` | Python 3.11+, git (Docker recommended) | One process: portal + API + worker on http://localhost:8000, data in `~/.specloom` |
+| **npx** | `npx spec-loom up` | Docker Desktop / Engine + Compose v2 | The published images: PostgreSQL, portal + API, worker, SpecLoom's own isolated sandbox engine |
+| **source** | `git clone … && docker compose up --build` | Docker | The same stack built from this repository (for contributors) |
+
+Both packages open the portal signed in as admin. Then:
+
+1. **Settings → Keys**: add `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`). Keys are sealed to the worker — the API can
+   store them but never read them.
+2. **Start a project**: an idea, a change, or an existing app. Leave the harness on **Simulated** for a free first run.
+3. Watch the live board, approve the gates, open `~/SpecLoomProjects/<name>`.
+
+Not published yet? Until the first release (see [docs/releasing.md](docs/releasing.md)) build the wheel with
+`scripts/build_python_package.sh` and `pip install apps/api/dist/*.whl`, or use the source route.
+
+**Source route in detail** (8 GB RAM):
 
 ```bash
-git clone https://github.com/girish2408/spec-loom.git
-cd spec-loom
-cp .env.example .env        # set SPECLOOM_BOOTSTRAP_ADMIN_TOKEN, plus model / cloud keys you want
-docker compose up --build   # db, api (control plane), worker (execution plane), sandbox image, web
+git clone https://github.com/girish2408/spec-loom.git && cd spec-loom
+cp .env.example .env        # set SPECLOOM_BOOTSTRAP_ADMIN_TOKEN and SPECLOOM_SECRET_KEY
+docker compose up --build   # db, api, worker, sandbox-engine (SpecLoom's own Docker), web
 ```
 
-Open **http://localhost:3000**, sign in with the bootstrap token, create personal tokens for your team in
-**Settings**, then remove the bootstrap token. For company SSO: `docker compose --profile sso up` with
-`SPECLOOM_AUTH=proxy` (see `.env.example`).
-
-1. Read **Overview** and **Learn** in the portal (2 minutes).
-2. Click **Start a project**, pick a door, fill in the form.
-3. Leave the harness on **Simulated** for your first run — it shows the whole workflow without spending tokens.
-4. Watch the live board, approve the gates, open the generated product folder.
+Open **http://localhost:3000**, sign in with the bootstrap token, create personal tokens in **Settings**, then remove
+the bootstrap token. For company SSO: `docker compose --profile sso up` with `SPECLOOM_AUTH=proxy`. Several companies
+on one install: `SPECLOOM_TENANCY=multi`, then add organisations in **Settings** (platform admin). More workers:
+`docker compose up --scale worker=3` with PostgreSQL — runs move to another worker if one stops.
 
 Generated products are written to `../SpecLoomProjects/` — a folder **next to** the framework, never inside it
 (configurable via `SPECLOOM_WORKSPACE_HOST`). To adopt an existing app, put it in `../SpecLoomSources/`
@@ -156,6 +169,7 @@ spec-loom/
 | M7 | SSO/roles, audit chain, reviews with request-changes, environments, rollback/destroy, metrics, benchmark | ✅ v0.3 |
 | M7b | Markdown playbooks; requirements baseline, change requests, product ledger, lessons-learnt library | ✅ v0.4 |
 | M7c | Cloud decided later: portability catalogue, portability gate, "Move to cloud" change request | ✅ v0.5 |
+| M7d | Install anywhere (pip + npm), sealed keys, isolated sandbox engine, tenants, worker fail-over, injection defences | ✅ v0.6 |
 | M8 | Real-cloud benchmark results, hosted control plane + customer-side workers, Jira/ServiceNow, multi-tenant | 🔜 |
 
 ## Security

@@ -104,6 +104,13 @@ def _hash_fields(row: LedgerEntry) -> dict[str, Any]:
             "detail": row.detail or {}, "actor": row.actor, "run_id": row.run_id, "ts": _ts(row.created_at)}
 
 
+def _tenant_of(s, key: str) -> str:
+    from .tenancy import current
+
+    project = s.scalar(select(Project).where(Project.workspace_path == key).order_by(Project.id))
+    return project.tenant if project else current()
+
+
 def _product_name(s, key: str) -> str:
     project = s.scalar(select(Project).where(Project.workspace_path == key).order_by(Project.id))
     return project.name if project else Path(key).name
@@ -124,7 +131,8 @@ def append(product_path: str | Path, kind: str, title: str, *, status: str | Non
                     refs = set(s.scalars(select(LedgerEntry.ref).where(LedgerEntry.product_path == key,
                                                                          LedgerEntry.kind == kind)))
                     ref = f"{prefix}-{len(refs) + 1:03d}"
-                row = LedgerEntry(product_path=key, product_name=_product_name(s, key), seq=(last.seq + 1) if last else 1,
+                row = LedgerEntry(product_path=key, product_name=_product_name(s, key), tenant=_tenant_of(s, key),
+                                  seq=(last.seq + 1) if last else 1,
                                   ref=ref, kind=kind, title=title[:300], status=status, detail=detail or {},
                                   actor=actor[:200], run_id=run_id, prev_hash=last.hash if last else GENESIS, hash="",
                                   created_at=now())
@@ -158,13 +166,16 @@ def verify(product_path: str | Path) -> dict[str, Any]:
         return {"ok": True, "entries": len(rows), "broken_at": None}
 
 
-def products() -> list[dict[str, Any]]:
+def products(tenant: str | None = None) -> list[dict[str, Any]]:
     with session_scope() as s:
-        rows = list(s.scalars(select(LedgerEntry).order_by(LedgerEntry.product_path, LedgerEntry.seq)))
+        q = select(LedgerEntry)
+        if tenant is not None:
+            q = q.where(LedgerEntry.tenant == tenant)
+        rows = list(s.scalars(q.order_by(LedgerEntry.product_path, LedgerEntry.seq)))
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
         item = out.setdefault(r.product_path, {"product_path": r.product_path, "name": r.product_name,
-                                               "folder": Path(r.product_path).name, "entries": 0})
+                                               "folder": Path(r.product_path).name, "entries": 0, "tenant": r.tenant})
         item["entries"] += 1
         item["last_at"] = r.created_at.isoformat()
     for item in out.values():
@@ -221,6 +232,7 @@ def _run_info(run_id: int) -> dict[str, Any] | None:
             return None
         intake = dict(project.intake or {})
         return {"product_path": project.workspace_path, "door": project.door, "kind": run.kind or "delivery",
+                "tenant": project.tenant,
                 "org_profile": project.org_profile, "stack": project.stack, "cloud": intake.get("deploy_target", "local"),
                 "cr_ref": intake.get("cr_ref"), "name": project.name, "harness": run.harness}
 
@@ -252,6 +264,18 @@ def _normalise(text: str) -> str:
     return re.sub(r"\s+", " ", first)[:160]
 
 
+def _tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z#]{3,}", _normalise(text))}
+
+
+def similar(a: str, b: str, threshold: float = 0.7) -> bool:
+    """Same problem, different wording (word-set overlap), e.g. two lists of missing tests for different stories."""
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return False
+    return len(ta & tb) / len(ta | tb) >= threshold
+
+
 def _first_line(text: str) -> str:
     return next((ln.strip(" -#") for ln in text.splitlines() if ln.strip(" -#")), text.strip())[:160]
 
@@ -266,8 +290,8 @@ def _scope(playbooks: list[str], stack: str, cloud: str) -> dict[str, str]:
 
 def _applied_refs(run_id: int) -> set[str]:
     with session_scope() as s:
-        return {ref for params in s.scalars(select(Node.params).where(Node.run_id == run_id))
-                for ref in (params or {}).get("lessons", [])}
+        rows: list[dict[str, Any] | None] = list(s.scalars(select(Node.params).where(Node.run_id == run_id)))
+        return {ref for params in rows for ref in (params or {}).get("lessons", [])}
 
 
 def _org(org_id: str) -> dict[str, Any]:
@@ -302,7 +326,13 @@ def raise_lesson(run_id: int, source: str, origin: str, origin_title: str, playb
         applied = _applied_refs(run_id)
         with _lock, session_scope() as s:
             lesson = s.scalar(select(Lesson).where(Lesson.org_profile == info["org_profile"],
-                                                   Lesson.signature == signature))
+                                                   Lesson.tenant == info["tenant"], Lesson.signature == signature))
+            if lesson is None:  # not word-for-word the same: is it the same problem in other words?
+                peers = s.scalars(select(Lesson).where(Lesson.org_profile == info["org_profile"],
+                                                       Lesson.tenant == info["tenant"], Lesson.source == source,
+                                                       Lesson.status != "retired").limit(300))
+                lesson = next((p for p in peers if sorted(p.playbooks or []) == pbs and p.evidence
+                               and similar(clean, str(p.evidence[0].get("text", "")))), None)
             if lesson is not None:
                 lesson.occurrences += 1
                 lesson.evidence = [*(lesson.evidence or []), evidence][-10:]
@@ -311,7 +341,7 @@ def raise_lesson(run_id: int, source: str, origin: str, origin_title: str, playb
                 lesson.updated_at = now()
                 return lesson.ref
             auto = bool((org.get("lessons") or {}).get("auto_activate"))
-            lesson = Lesson(org_profile=info["org_profile"], signature=signature, source=source,
+            lesson = Lesson(org_profile=info["org_profile"], tenant=info["tenant"], signature=signature, source=source,
                             title=f"{origin_title}: {_first_line(text)}"[:300], guidance=guidance, evidence=[evidence],
                             playbooks=pbs, scope=_scope(pbs, info["stack"], info["cloud"]),
                             status="active" if auto else "proposed", origin_product=info["product_path"],
@@ -327,7 +357,7 @@ def raise_lesson(run_id: int, source: str, origin: str, origin_title: str, playb
 
 def lesson_dict(lesson: Lesson) -> dict[str, Any]:
     return {"id": lesson.id, "ref": lesson.ref, "org_profile": lesson.org_profile, "source": lesson.source,
-            "title": lesson.title, "guidance": lesson.guidance, "evidence": lesson.evidence,
+            "tenant": lesson.tenant, "title": lesson.title, "guidance": lesson.guidance, "evidence": lesson.evidence,
             "playbooks": lesson.playbooks, "scope": lesson.scope, "status": lesson.status,
             "occurrences": lesson.occurrences, "times_applied": lesson.times_applied,
             "recurrences": lesson.recurrences, "origin_product": Path(lesson.origin_product).name,
@@ -335,9 +365,12 @@ def lesson_dict(lesson: Lesson) -> dict[str, Any]:
             "updated_at": lesson.updated_at.isoformat()}
 
 
-def list_lessons(org_profile: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+def list_lessons(org_profile: str | None = None, status: str | None = None,
+                 tenant: str | None = None) -> list[dict[str, Any]]:
     with session_scope() as s:
         q = select(Lesson)
+        if tenant is not None:
+            q = q.where(Lesson.tenant == tenant)
         if org_profile:
             q = q.where(Lesson.org_profile == org_profile)
         if status:
@@ -346,10 +379,11 @@ def list_lessons(org_profile: str | None = None, status: str | None = None) -> l
         return [lesson_dict(r) for r in rows]
 
 
-def lessons_for(org_profile: str, stack: str, cloud: str) -> list[dict[str, Any]]:
-    """Active lessons that fit this project: universal ones, plus those for its stack or cloud."""
+def lessons_for(org_profile: str, stack: str, cloud: str, tenant: str = "default") -> list[dict[str, Any]]:
+    """Active lessons that fit this project: universal ones, plus those for its stack or cloud. Never another
+    tenant's lessons."""
     out = []
-    for lesson in list_lessons(org_profile, "active"):
+    for lesson in list_lessons(org_profile, "active", tenant):
         scope = lesson["scope"] or {}
         if scope.get("cloud") and scope["cloud"] != cloud:
             continue
@@ -389,10 +423,10 @@ def update_lesson(lesson_id: int, actor: str, status: str | None = None, title: 
 
 
 def create_manual(org_profile: str, title: str, guidance: str, playbooks: list[str], actor: str,
-                  scope: dict[str, str] | None = None) -> dict[str, Any]:
+                  scope: dict[str, str] | None = None, tenant: str = "default") -> dict[str, Any]:
     signature = hashlib.sha1(f"manual|{org_profile}|{title}|{now().isoformat()}".encode()).hexdigest()  # noqa: S324
     with session_scope() as s:
-        lesson = Lesson(org_profile=org_profile, signature=signature, source="manual", title=title[:300],
+        lesson = Lesson(org_profile=org_profile, tenant=tenant, signature=signature, source="manual", title=title[:300],
                         guidance=guidance[:4000], playbooks=sorted(set(playbooks)), scope=scope or {},
                         status="active", decided_by=actor, evidence=[{"by": actor, "at": now().isoformat()}])
         s.add(lesson)
@@ -401,12 +435,12 @@ def create_manual(org_profile: str, title: str, guidance: str, playbooks: list[s
         return lesson_dict(lesson)
 
 
-def export_markdown(org_profile: str | None = None) -> str:
+def export_markdown(org_profile: str | None = None, tenant: str | None = None) -> str:
     lines = ["# Lessons learnt library", "",
              "Active lessons are added to every matching task of every new project. Proposed lessons wait for an "
              "architect. Retired lessons are kept for history.", ""]
     for status in ("active", "proposed", "retired"):
-        items = list_lessons(org_profile, status)
+        items = list_lessons(org_profile, status, tenant)
         lines += [f"## {status.capitalize()} ({len(items)})", ""]
         for x in items:
             scope = ", ".join(f"{k}={v}" for k, v in (x["scope"] or {}).items()) or "all projects"
@@ -458,3 +492,9 @@ def export_to_product(product_dir: Path, run_id: int | None) -> list[str]:
                                                    encoding="utf-8")
     (product_dir / GOV / "lessons-learnt.md").write_text(render_lessons_md(product_dir, applied), encoding="utf-8")
     return [f"{GOV}/ledger.md", f"{GOV}/ledger.json", f"{GOV}/lessons-learnt.md"]
+
+
+def lesson_tenant(lesson_id: int) -> str | None:
+    with session_scope() as s:
+        lesson = s.get(Lesson, lesson_id)
+        return lesson.tenant if lesson else None

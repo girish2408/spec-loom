@@ -19,6 +19,7 @@ class Project(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     org_id: Mapped[str] = mapped_column(String(64), default="local")
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(120))
     door: Mapped[str] = mapped_column(String(16))  # new | change | adopt
@@ -50,6 +51,9 @@ class Run(Base):
     cost_estimated: Mapped[bool | None] = mapped_column(nullable=True, default=False)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Which worker runs this right now (leases.py): renewed every scheduler tick, taken over when it expires
+    lease_owner: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -124,6 +128,7 @@ class ApiToken(Base):
     subject: Mapped[str] = mapped_column(String(200))  # e.g. the person's email
     roles: Mapped[list] = mapped_column(JSON, default=list)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default")
     created_by: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -137,6 +142,7 @@ class AuditEntry(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
     actor: Mapped[str] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(80))
     target: Mapped[str] = mapped_column(String(200))
@@ -165,6 +171,7 @@ class WorkerStatus(Base):
     __tablename__ = "worker_status"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), default="worker", index=True)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -178,6 +185,7 @@ class LedgerEntry(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     product_path: Mapped[str] = mapped_column(String(500), index=True)
     product_name: Mapped[str] = mapped_column(String(200), default="")
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
     seq: Mapped[int] = mapped_column(Integer)
     ref: Mapped[str] = mapped_column(String(40))
     kind: Mapped[str] = mapped_column(String(20))  # baseline|change_request|decision|lessons_applied|release|ops
@@ -199,6 +207,7 @@ class Lesson(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     ref: Mapped[str] = mapped_column(String(20), default="")
     org_profile: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
     signature: Mapped[str] = mapped_column(String(40), index=True)
     source: Mapped[str] = mapped_column(String(20))  # gate | review | task_loop | manual
     title: Mapped[str] = mapped_column(String(300))
@@ -230,3 +239,17 @@ class Secret(Base):
     hint: Mapped[str] = mapped_column(String(20), default="set")
     updated_by: Mapped[str] = mapped_column(String(200), default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Tenant(Base):
+    """A company sharing this SpecLoom install (tenancy.py). Single-company installs only use 'default'."""
+
+    __tablename__ = "tenants"
+
+    slug: Mapped[str] = mapped_column(String(40), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    org_profile: Mapped[str] = mapped_column(String(64), default="default")
+    monthly_budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    email_domains: Mapped[list] = mapped_column(JSON, default=list)  # SSO: who belongs to this tenant
+    created_by: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

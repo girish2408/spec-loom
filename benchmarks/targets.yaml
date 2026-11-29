@@ -1,0 +1,6 @@
+# What "good" means for SpecLoom on the 20 reference ideas (benchmarks/run.py scores every run against these).
+# Raise them as SpecLoom improves; a run with --strict fails when one is missed.
+delivery_rate: { min: 0.7 }                 # ideas that end deployed and passing, with no human code edits
+first_time_gate_pass_rate: { min: 0.6 }     # gates that pass without a fix loop
+median_cost_usd: { max: 15 }                # per delivered idea
+median_minutes: { max: 120 }                # idea to live URL

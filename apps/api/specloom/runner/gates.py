@@ -36,6 +36,7 @@ class GateContext:
     branch: str | None
     run_results: dict[str, str]  # node key -> status
     run_id: int | None = None
+    tenant: str = "default"
 
 
 @dataclass
@@ -132,6 +133,10 @@ async def _security_scan(ctx: GateContext, emit: Emit) -> GateResult:
     findings = await asyncio.to_thread(_scan, ctx.product_dir, rules, ctx.guardrails.get("policy_exclude", []))
     findings += [f"tracked-secret-or-state: {f} must never be committed" for f in
                  await asyncio.to_thread(workspace.tracked_forbidden, ctx.product_dir)]
+    from .. import injection  # Trojan Source: invisible characters that make code read differently than it runs
+
+    findings += [f"hidden-unicode: {f.render()}" for f in
+                 await asyncio.to_thread(injection.scan, ctx.product_dir, True)]
     if shutil.which("gitleaks"):
         code, out = await _sh("gitleaks detect --no-banner --redact -s .", ctx.product_dir)
         if code not in (0,):
@@ -158,9 +163,17 @@ async def _source_scan(ctx: GateContext, emit: Emit) -> GateResult:
     report.parent.mkdir(parents=True, exist_ok=True)
     body = "\n".join(f"- {f}" for f in findings) or "- No findings from built-in policy rules"
     report.write_text(f"# Baseline security findings (source app)\n\n{body}\n", encoding="utf-8")
+    from .. import injection  # enterprise.md §1.6: what in this code tries to steer an AI agent?
+
+    suspicious = await asyncio.to_thread(injection.scan, ctx.source_dir)
+    (report.parent / "injection-scan.md").write_text(injection.report_markdown(suspicious, "the adopted source"),
+                                                     encoding="utf-8")
+    for item in suspicious[:10]:
+        await emit("warn", f"Possible prompt injection: {item.render()}")
     await workspace.commit_paths(ctx.product_dir, [f"{SPEC}/assessment/**"], "spec: baseline security assessment")
     await emit("info" if not findings else "warn", f"Baseline: {len(findings)} finding(s) recorded")
-    return GateResult(True, f"Baseline recorded ({len(findings)} finding(s))")
+    return GateResult(True, f"Baseline recorded ({len(findings)} policy finding(s), {len(suspicious)} possible "
+                            "prompt-injection passage(s) for the gap-plan reviewer)")
 
 
 async def _smoke(ctx: GateContext, emit: Emit) -> GateResult:
@@ -181,9 +194,11 @@ async def _merge(ctx: GateContext, emit: Emit) -> GateResult:
         return GateResult(False, "Refusing to merge: full test suite has not passed")
     if not ctx.branch:
         return GateResult(False, "No change branch")
+    branch = ctx.branch
+
     def do_merge() -> None:
         workspace.git(ctx.product_dir, "checkout", "main")
-        workspace.git(ctx.product_dir, "merge", "--no-ff", ctx.branch, "-m", f"merge: {ctx.branch}")
+        workspace.git(ctx.product_dir, "merge", "--no-ff", branch, "-m", f"merge: {branch}")
     await asyncio.to_thread(do_merge)
     await emit("info", f"Merged {ctx.branch} into main")
     return GateResult(True, f"Merged {ctx.branch}")
@@ -478,7 +493,7 @@ async def _infra_verify(ctx: GateContext, emit: Emit) -> GateResult:
     from ..sandbox import deploy_env
 
     code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-verify",
-                          docker=bool(cloud.get("docker_access")))
+                          docker=bool(cloud.get("docker_access")), tenant=ctx.tenant)
     value = out.strip().splitlines()[-1].strip() if out.strip() else ""
     if code != 0 or not value or value in ("0", "[]"):
         return GateResult(False, f"No resources found in {cloud['name']} (`{cmd}` → exit {code}):\n{out[-1500:]}")
@@ -597,7 +612,7 @@ async def _infra_gone(ctx: GateContext, emit: Emit) -> GateResult:
     if not cmd:
         return GateResult(True, "No verification command for this target")
     code, out = await _sh(cmd, ctx.product_dir, timeout=300, env_names=deploy_env(cloud), label="infra-gone",
-                          docker=bool(cloud.get("docker_access")))
+                          docker=bool(cloud.get("docker_access")), tenant=ctx.tenant)
     value = out.strip().splitlines()[-1].strip() if out.strip() else ""
     if code == 0 and value not in ("", "0", "[]"):
         return GateResult(False, f"Resources still exist after destroy: {value[:500]}")
@@ -611,12 +626,12 @@ def _non_empty(path: Path) -> bool:
 
 
 async def _sh(cmd: str, cwd: Path, timeout: int = 1800, env_names: list[str] | None = None,
-              label: str = "gate", docker: bool = False) -> tuple[int, str]:
+              label: str = "gate", docker: bool = False, tenant: str = "default") -> tuple[int, str]:
     """Every gate command runs in the task sandbox with only the env it needs (none by default)."""
     from ..sandbox import docker_access, get_sandbox
 
     return await get_sandbox().run(cmd, cwd, env_names=env_names or [], timeout=timeout, label=label,
-                                   docker=docker_access() if docker else None)
+                                   docker=docker_access() if docker else None, tenant=tenant)
 
 
 _GATES = {

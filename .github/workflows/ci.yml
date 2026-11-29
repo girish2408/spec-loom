@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   api:
+    name: api (lint, types, fast tests)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,8 +22,27 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: ruff check specloom tests
+      - run: mypy specloom
       - run: git config --global user.name ci && git config --global user.email ci@localhost
-      - run: pytest -q
+      - run: pytest -q -m "not slow"
+
+  api-e2e:
+    name: api (end-to-end runs + coverage)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: git config --global user.name ci && git config --global user.email ci@localhost
+      - run: pytest -q --cov=specloom --cov-report=term-missing:skip-covered --cov-report=xml --cov-fail-under=80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: coverage, path: apps/api/coverage.xml }
 
   web:
     runs-on: ubuntu-latest

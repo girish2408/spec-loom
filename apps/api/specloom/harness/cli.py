@@ -62,7 +62,7 @@ class ClaudeCodeHarness:
             argv += ["--model", model]
         for v in visible:
             argv += ["--add-dir", v]
-        state = {"cost": 0.0, "result": "", "is_error": False}
+        state: dict[str, Any] = {"cost": 0.0, "result": "", "is_error": False}
 
         async def on_line(line: str) -> None:
             try:
@@ -83,7 +83,8 @@ class ClaudeCodeHarness:
                 state["result"] = str(msg.get("result") or "")
                 state["is_error"] = bool(msg.get("is_error"))
 
-        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id) + task.credentials, mounts=mounts, docker=_docker(task),
+        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id) + task.credentials, mounts=mounts,
+                                      docker=_docker(task), tenant=task.tenant,
                                       timeout=TIMEOUT_S, on_line=on_line, label=task.node_key)
         ok = code == 0 and not state["is_error"]
         summary = state["result"] or (out[-1500:] if not ok else f"exit code {code}")
@@ -143,7 +144,8 @@ class CodexHarness:
                 state["text"] = text
                 await emit("info", str(text)[:600])
 
-        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id) + task.credentials, mounts=mounts, docker=_docker(task),
+        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id) + task.credentials, mounts=mounts,
+                                      docker=_docker(task), tenant=task.tenant,
                                       timeout=TIMEOUT_S, on_line=on_line, label=task.node_key)
         cost = 0.0
         if state["tokens"]:

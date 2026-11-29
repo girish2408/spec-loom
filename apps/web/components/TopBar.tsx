@@ -35,6 +35,7 @@ export default function TopBar() {
           <>
             <span>
               Signed in as <b>{me.subject}</b>
+              {me.tenancy === "multi" && <> · <b>{me.tenant_name || me.tenant}</b></>}
             </span>
             {me.roles.map((r) => (
               <span key={r} className="badge">

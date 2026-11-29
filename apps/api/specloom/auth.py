@@ -24,6 +24,17 @@ class Principal:
     subject: str
     roles: frozenset[str] = field(default_factory=frozenset)
     mode: str = "none"
+    tenant: str = "default"
+
+    @property
+    def platform(self) -> bool:
+        """Manages tenants and may see every tenant (tenancy.py)."""
+        return "platform-admin" in self.roles or self.subject in ("bootstrap-admin", "local-admin")
+
+    def can_see(self, tenant: str | None) -> bool:
+        from . import tenancy
+
+        return not tenancy.multi() or self.platform or (tenant or "default") == self.tenant
 
     def has(self, role: str) -> bool:
         if "admin" in self.roles:
@@ -87,7 +98,13 @@ def principal(request: Request) -> Principal:
         if not email:
             raise HTTPException(401, "Not signed in")
         groups = [g.strip() for g in request.headers.get("x-forwarded-groups", "").split(",") if g.strip()]
-        return Principal(email, roles_for_identity(email, groups), "proxy")
+        from . import tenancy
+
+        tenant = "default"
+        if tenancy.multi():
+            header = os.environ.get("SPECLOOM_TENANT_HEADER", "x-specloom-tenant")
+            tenant = request.headers.get(header) or tenancy.for_email(email)
+        return Principal(email, roles_for_identity(email, groups), "proxy", tenant)
     # token mode
     header = request.headers.get("authorization", "")
     token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
@@ -101,7 +118,7 @@ def principal(request: Request) -> Principal:
         if row is None or row.revoked_at is not None:
             raise HTTPException(401, "Invalid or revoked token")
         row.last_used_at = datetime.now(UTC)
-        return Principal(row.subject, frozenset(row.roles or []), "token")
+        return Principal(row.subject, frozenset(row.roles or []), "token", row.tenant or "default")
 
 
 def require(role: str):

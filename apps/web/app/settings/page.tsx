@@ -1,10 +1,70 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, API_URL, ApiError, Me, Meta } from "@/lib/api";
+import { api, API_URL, ApiError, Me, Meta, TenantRow } from "@/lib/api";
 
 type Token = { id: number; name: string; subject: string; roles: string[]; created_by: string; created_at: string; last_used_at: string | null; revoked: boolean };
-const ROLES = ["viewer", "requester", "architect", "release-manager", "infra-team", "tech-lead", "product-owner", "admin"];
+const ROLES = ["viewer", "requester", "architect", "release-manager", "infra-team", "tech-lead", "product-owner", "admin", "platform-admin"];
+
+/** Several companies on one install (SPECLOOM_TENANCY=multi): only platform admins see this. */
+function Tenants() {
+  const [rows, setRows] = useState<TenantRow[]>([]);
+  const [form, setForm] = useState({ slug: "", name: "", budget: "", domains: "" });
+  const [error, setError] = useState<string | null>(null);
+  const load = () => api<TenantRow[]>("/tenants").then(setRows).catch((e: Error) => setError(e.message));
+  useEffect(() => {
+    load();
+  }, []);
+  async function create() {
+    setError(null);
+    try {
+      await api("/tenants", {
+        method: "POST",
+        body: JSON.stringify({
+          slug: form.slug,
+          name: form.name,
+          monthly_budget_usd: form.budget ? Number(form.budget) : null,
+          email_domains: form.domains.split(",").map((d) => d.trim()).filter(Boolean),
+        }),
+      });
+      setForm({ slug: "", name: "", budget: "", domains: "" });
+      load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+  return (
+    <div className="card stack">
+      <h2>Organisations</h2>
+      <p className="muted small">
+        Each organisation has its own projects, product folder, keys, lessons, ledger, audit view and monthly budget.
+        People join one through their token, or through single sign-on by email domain.
+      </p>
+      {error && <div className="alert alert-err">{error}</div>}
+      <table className="tbl">
+        <thead><tr><th>Id</th><th>Name</th><th>Email domains</th><th>Spent this month</th><th>Monthly budget</th></tr></thead>
+        <tbody>
+          {rows.map((t) => (
+            <tr key={t.slug}>
+              <td><code>{t.slug}</code></td>
+              <td>{t.name}</td>
+              <td className="small">{t.email_domains.join(", ") || "—"}</td>
+              <td>${t.spent_this_month_usd.toFixed(2)}</td>
+              <td>{t.monthly_budget_usd == null ? "no limit" : `$${t.monthly_budget_usd.toFixed(2)}`}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="grid grid-2">
+        <label className="field"><span>Id</span><input type="text" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase() })} placeholder="acme" /></label>
+        <label className="field"><span>Name</span><input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Acme Corp" /></label>
+        <label className="field"><span>Monthly budget (USD, optional)</span><input type="text" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} placeholder="2000" /></label>
+        <label className="field"><span>SSO email domains (comma separated)</span><input type="text" value={form.domains} onChange={(e) => setForm({ ...form, domains: e.target.value })} placeholder="acme.com" /></label>
+      </div>
+      <div><button className="btn btn-primary" onClick={create} disabled={form.slug.length < 3 || form.name.length < 2}>Add organisation</button></div>
+    </div>
+  );
+}
 
 type StoredKey = { name: string; hint: string; updated_by: string; updated_at: string };
 const COMMON_KEYS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"];
@@ -97,6 +157,7 @@ function Tokens() {
   const [name, setName] = useState("");
   const [subject, setSubject] = useState("");
   const [roles, setRoles] = useState<string[]>(["viewer", "requester"]);
+  const [tenant, setTenant] = useState("");
   const [created, setCreated] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () => api<Token[]>("/auth/tokens").then(setTokens).catch((e: Error) => setError(e.message));
@@ -106,7 +167,7 @@ function Tokens() {
   async function create() {
     setError(null);
     try {
-      const res = await api<{ token: string }>("/auth/tokens", { method: "POST", body: JSON.stringify({ name, subject, roles }) });
+      const res = await api<{ token: string }>("/auth/tokens", { method: "POST", body: JSON.stringify({ name, subject, roles, tenant: tenant || null }) });
       setCreated(res.token);
       setName("");
       setSubject("");
@@ -128,6 +189,7 @@ function Tokens() {
       <div className="grid grid-2">
         <label className="field"><span>Name</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Sara laptop" /></label>
         <label className="field"><span>Person (email)</span><input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="sara@company.com" /></label>
+        <label className="field"><span>Organisation (multi-company installs; empty = yours)</span><input type="text" value={tenant} onChange={(e) => setTenant(e.target.value.toLowerCase())} placeholder="acme" /></label>
       </div>
       <div className="choices">
         {ROLES.map((r) => (
@@ -211,11 +273,12 @@ export default function Settings() {
                   </tr>
                 )}
                 <tr><th>Task sandbox</th><td><span className={`badge ${meta.sandbox.secure ? "passed" : "failed"}`}>{meta.sandbox.mode}</span> <span className="small muted">{meta.sandbox.secure ? "each task runs in its own locked-down container with only the credentials it needs" : "tasks run as processes on the worker — development only"}</span></td></tr>
-                <tr><th>Worker</th><td><span className={`badge ${meta.worker_online ? "passed" : "failed"}`}>{meta.worker_online ? "online" : "offline"}</span> <span className="small muted">{meta.embedded_worker ? "embedded in the API (development)" : "separate process; the API holds no credentials"}</span></td></tr>
+                <tr><th>Worker</th><td><span className={`badge ${meta.worker_online ? "passed" : "failed"}`}>{meta.worker_online ? `${meta.workers_online ?? 1} online` : "offline"}</span> <span className="small muted">{meta.embedded_worker ? "embedded in the API (one process)" : "separate process; the API holds no credentials. Runs move to another worker if one stops."}</span></td></tr>
                 <tr><th>Notifications</th><td>{meta.webhook ? <span className="badge passed">webhook on</span> : <span className="badge">off</span>} <span className="small muted">SPECLOOM_WEBHOOK_URL (Teams / Slack)</span></td></tr>
               </tbody>
             </table>
           </div>
+          {me?.tenancy === "multi" && me.platform_admin && <Tenants />}
           {me?.roles.includes("admin") && <Keys />}
           {me?.roles.includes("admin") && meta.auth_mode === "token" && <Tokens />}
           <div className="card">

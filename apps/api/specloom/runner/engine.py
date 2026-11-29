@@ -18,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from .. import governance, packs, workspace
+from .. import governance, leases, packs, workspace
 from ..db import session_scope
 from ..harness import TaskEnvelope, get_harness
 from ..models import Approval, Event, Node, Project, Run
@@ -37,7 +37,7 @@ _seq_lock = threading.Lock()
 try:  # optional OpenTelemetry (enterprise.md §7)
     from opentelemetry import trace as _otel_trace
 
-    _tracer = _otel_trace.get_tracer("specloom")
+    _tracer: Any = _otel_trace.get_tracer("specloom")
 except ImportError:  # pragma: no cover - optional dependency
     _tracer = None
 
@@ -102,13 +102,19 @@ class RunManager:
 
     # ------------------------------------------------------------------ commands (called by the worker)
 
+    def active_runs(self) -> list[int]:
+        return [rid for rid, t in self._tasks.items() if not t.done()]
+
     def is_active(self, run_id: int) -> bool:
         task = self._tasks.get(run_id)
         return task is not None and not task.done()
 
-    def start(self, run_id: int) -> None:
+    def start(self, run_id: int, force: bool = False) -> bool:
         if self.is_active(run_id):
-            return
+            return True
+        if not leases.claim(run_id, force=force):
+            log.info("run %s is owned by worker %s", run_id, leases.owner(run_id))
+            return False
         self._paused.discard(run_id)
         self._cancelled.discard(run_id)
         with session_scope() as s:
@@ -125,6 +131,7 @@ class RunManager:
             run.heartbeat_at = now()
         self._wake[run_id] = asyncio.Event()
         self._tasks[run_id] = asyncio.create_task(self._loop(run_id), name=f"run-{run_id}")
+        return True
 
     def resume(self, run_id: int) -> None:
         with session_scope() as s:
@@ -162,11 +169,14 @@ class RunManager:
             event.set()
 
     async def shutdown(self) -> None:
+        owned = [rid for rid, t in self._tasks.items() if not t.done()]
         live = [t for t in self._tasks.values() if not t.done()]
         for task in live:
             task.cancel()
         if live:
             await asyncio.gather(*live, return_exceptions=True)
+        for run_id in owned:  # graceful hand-over: another worker can adopt immediately
+            leases.release(run_id)
         self._tasks.clear()
         self._wake.clear()
 
@@ -222,6 +232,12 @@ class RunManager:
                     self._finish(run_id, "paused", None, final=False)
                     return
 
+                if not leases.renew(run_id):  # another worker took this run over: stop here, it continues there
+                    emit_event(run_id, f"Worker {leases.WORKER_ID} lost this run to worker {leases.owner(run_id)}", "warn")
+                    for task in running.values():
+                        task.cancel()
+                    await asyncio.gather(*running.values(), return_exceptions=True)
+                    return
                 waiting = any(n.status == "waiting" for n in self._nodes(run_id))
                 self._set_run(run_id, status="waiting" if (waiting and not running) else "running",
                               heartbeat_at=now())
@@ -274,7 +290,7 @@ class RunManager:
             params={**(n["params"] or {}), "features": ctx["product"].get("features", [])},
             stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"],
             simulated=ctx["harness_id"] == "simulated", branch=ctx["branch"],
-            run_results={x.key: x.status for x in self._nodes(run_id)}, run_id=run_id,
+            run_results={x.key: x.status for x in self._nodes(run_id)}, run_id=run_id, tenant=ctx["tenant"],
         )
         try:
             result = await run_gate(n["check"] or "", gate_ctx, emit)
@@ -350,7 +366,7 @@ class RunManager:
                     instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"],
                     stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"], params=params,
                     extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
-                    **_deploy_scope(params, ctx),
+                    **_deploy_scope(params, ctx), tenant=ctx["tenant"],
                 )
                 if loop_no > 1:
                     await emit("warn", f"Task loop {loop_no}/{TASK_LOOPS}: fixing {len(problems)} problem(s)")
@@ -580,6 +596,7 @@ class RunManager:
             intake = dict(project.intake or {})
             return {
                 "harness_id": run.harness,
+                "tenant": project.tenant or "default",
                 "max_parallel": run.max_parallel,
                 "budget_usd": run.budget_usd,
                 "branch": run.branch,
@@ -659,6 +676,7 @@ class RunManager:
 
     def _finish(self, run_id: int, status: str, error: str | None, final: bool = True) -> None:
         self._set_run(run_id, status=status, error=error, finished_at=now() if final else None, heartbeat_at=now())
+        leases.release(run_id)
         messages = {"passed": "Run completed successfully", "failed": f"Run failed. {error or ''}",
                     "cancelled": "Run cancelled", "paused": "Run paused"}
         emit_event(run_id, messages.get(status, status), "error" if status == "failed" else "info")
