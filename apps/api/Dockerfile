@@ -3,10 +3,11 @@
 #   Worker : holds credentials in its env; launches one sandbox container per task on the sandbox engine.
 FROM python:3.12-slim
 
-ARG DOCKER_VERSION=27.3.1
+ARG DOCKER_VERSION=29.10.1
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 SPECLOOM_IN_DOCKER=1
 
 RUN apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends git ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && ARCH="$(dpkg --print-architecture)"; case "$ARCH" in amd64) D=x86_64;; arm64) D=aarch64;; esac; \

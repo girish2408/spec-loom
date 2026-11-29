@@ -16,7 +16,7 @@ from .db import session_scope
 from .models import ApiToken
 
 BUILTIN_ROLES = {"viewer", "requester", "admin"}
-TOKEN_PREFIX = "slt_"  # noqa: S105 - token prefix, not a secret
+TOKEN_PREFIX = "slt_"  # noqa: S105  # nosec B105 - token prefix, not a secret
 
 
 @dataclass(frozen=True)

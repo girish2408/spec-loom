@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -45,7 +46,8 @@ def test_every_agent_task_has_a_playbook_and_every_approval_a_guide(door):
     for node in agents:
         assert node.params.get("playbook_source") == "default", node.key
         assert "## Playbook" in node.instructions and "## Definition of done" in node.instructions, node.key
-        assert "{{" not in node.instructions, node.key
+        own = re.sub(r"\$\{\{.*?\}\}", "", node.instructions)  # GitHub Actions expressions in CI templates are fine
+        assert "{{" not in own, node.key
         assert node.params["done_when"], node.key
     for node in nodes:
         if node.handler == "approval" and node.required:

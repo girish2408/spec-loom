@@ -87,7 +87,8 @@ def _load_kind(folder: Path, kind: str, source: str) -> dict[str, Doc]:
     out: dict[str, Doc] = {}
     if not folder.is_dir():
         return out
-    for path in sorted(folder.glob("*.md")):
+    patterns = ("*.md", "*.yml", "*.yaml") if kind == "templates" else ("*.md",)
+    for path in sorted(p for pattern in patterns for p in folder.glob(pattern)):
         doc = parse(path, source)
         out[path.name if kind == "templates" else doc.id] = doc
     return out
@@ -168,8 +169,9 @@ def render(lib: Library, playbook: Doc, context: str, values: dict[str, str], fa
         if tpl is None:
             continue
         body = fill(tpl.body, values)[:MAX_TEMPLATE_CHARS]
+        lang = "yaml" if name.endswith((".yml", ".yaml")) else "markdown"
         parts.append(f"## Template for `{target}`\nFollow this structure and replace every <placeholder>. Add "
-                     f"sections if the product needs them; never drop one.\n\n```markdown\n{body}\n```")
+                     f"sections if the product needs them; never drop one.\n\n```{lang}\n{body}\n```")
     if sections:
         lines = [f"- `{path}`: " + ", ".join(f"`{h}`" for h in heads) for path, heads in sections.items()]
         parts.append("## Required headings (your own loop checks these, each with real content)\n" + "\n".join(lines))

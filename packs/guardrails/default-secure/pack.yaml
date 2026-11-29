@@ -1,22 +1,56 @@
 id: default-secure
 name: Default Secure Pack
-version: 1.0.0
-description: Safe defaults for teams without their own rules. Based on OWASP ASVS Level 1.
+version: 1.1.0
+description: Safe defaults for teams without their own rules — OWASP Top 10:2025, CWE Top 25 (2025), OWASP ASVS 5.0.0 L1.
+reviewed: 2026-11-29          # the framework health check flags this pack once review_every_days have passed
+review_every_days: 90
 cloud:
   provider: any
   allowed_regions: []
   naming: "{app}-{env}-{svc}"
   tags_required: [owner, env]
 security:
-  standard: OWASP ASVS L1
+  standard: OWASP ASVS 5.0.0 L1
+  standards:                  # what the gates and playbooks check against (packs/standards.yaml keeps versions current)
+    - OWASP Top 10:2025
+    - CWE Top 25 (2025)
+    - OWASP ASVS 5.0.0
+    - OWASP API Security Top 10 (2023)
+    - OWASP Top 10 for LLM Applications (2025)   # products with AI features
+    - NIST SP 800-218 (SSDF)
+    - SLSA v1 (build provenance)
   secrets: environment-or-vault-only
   tls_min: "1.2"
   auth: oidc
-  sast: semgrep:p/owasp-top-ten
-  secret_scan: gitleaks
   deps_max_severity: high
   pii_logging: forbidden
   public_database: forbidden
+  # Code analysis every product must pass (runs in the security gate and in the product's own CI after handover).
+  # Open-source equivalents of what large tech companies and banks run; commercial tools plug in under `custom`.
+  toolchain:
+    sast:                     # static analysis of the code (banks: Checkmarx, Fortify, Veracode, SonarQube)
+      semgrep:
+        rulesets: [p/owasp-top-ten, p/cwe-top-25, p/secrets, p/javascript, p/typescript, p/react, p/nodejs,
+                   p/python, p/django, p/flask, p/docker, p/terraform, p/kubernetes, p/github-actions]
+        fail_on: error        # semgrep severity: error | warning | info
+      bandit:                 # Python lanes
+        fail_on: medium
+    sca:                      # known-vulnerable dependencies (banks: Snyk, Black Duck, Mend, Nexus IQ)
+      osv-scanner: { fail_on: high }      # Google OSV database, every lockfile
+      trivy-fs: { fail_on: high, ignore_unfixed: true }
+    secrets:                  # credentials in code or git history (GitHub Advanced Security, TruffleHog)
+      gitleaks: { fail_on: any, history: true }
+    iac:                      # infrastructure and Dockerfiles (banks: Prisma Cloud, Wiz, Aqua)
+      checkov: { fail_on: high }          # infra policy gate
+      hadolint: { fail_on: error }        # Dockerfiles
+    supply_chain:             # what ships, and under which licences
+      sbom: cyclonedx         # docs/security/sbom.cdx.json (syft)
+      licenses_denied: [AGPL-3.0, AGPL-3.0-only, AGPL-3.0-or-later, GPL-3.0, GPL-3.0-only, GPL-3.0-or-later,
+                        SSPL-1.0, BUSL-1.1, Commons-Clause]
+    dast:                     # attack the running app (banks: Burp Suite Enterprise, Invicti)
+      zap-baseline: { fail_on: high }     # first environment, after it is live
+    api: [schemathesis]       # contract fuzzing against the live API (contract gate)
+    custom: []                # e.g. { name: checkmarx, run: "cx scan create ...", env: [CX_APIKEY], category: sast }
 cost:
   project_budget_usd: 200
   per_task_token_cap: 400000

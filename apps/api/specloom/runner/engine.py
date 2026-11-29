@@ -269,7 +269,8 @@ class RunManager:
     async def _execute(self, run_id: int, key: str, ctx: dict[str, Any]) -> None:
         with session_scope() as s:
             node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
-            assert node is not None
+            if node is None:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: node is not None")
             n = {c: getattr(node, c) for c in ("key", "title", "role", "lane", "tier", "handler", "check",
                                                  "instructions", "owns", "params", "attempts", "max_attempts")}
 
@@ -485,7 +486,8 @@ class RunManager:
     def _fail_or_retry(self, run_id: int, key: str, summary: str) -> None:
         with session_scope() as s:
             node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
-            assert node is not None
+            if node is None:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: node is not None")
             if node.status != "running":
                 return  # reset by a fix loop meanwhile
             if node.attempts < node.max_attempts:
@@ -589,9 +591,11 @@ class RunManager:
 
         with session_scope() as s:
             run = s.get(Run, run_id)
-            assert run is not None
+            if run is None:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: run is not None")
             project = s.get(Project, run.project_id)
-            assert project is not None
+            if project is None:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: project is not None")
             nodes = list(s.scalars(select(Node).where(Node.run_id == run_id)))
             intake = dict(project.intake or {})
             return {
@@ -630,7 +634,8 @@ class RunManager:
     def _set_node(run_id: int, key: str, **fields: Any) -> None:
         with session_scope() as s:
             node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
-            assert node is not None
+            if node is None:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: node is not None")
             for name, value in fields.items():
                 setattr(node, name, value)
 
@@ -638,7 +643,8 @@ class RunManager:
     def _set_run(run_id: int, **fields: Any) -> None:
         with session_scope() as s:
             run = s.get(Run, run_id)
-            assert run is not None
+            if run is None:  # explicit: asserts vanish under python -O
+                raise RuntimeError("internal invariant failed: run is not None")
             for name, value in fields.items():
                 setattr(run, name, value)
 

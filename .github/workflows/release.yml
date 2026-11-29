@@ -65,6 +65,18 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/spec-loom-sandbox:${{ needs.versions.outputs.version }}
             ghcr.io/${{ github.repository_owner }}/spec-loom-sandbox:latest
+      - name: SBOM for the release image (CycloneDX, attached to the GitHub release)
+        if: github.event_name == 'push'
+        uses: anchore/sbom-action@v0
+        with:
+          image: ghcr.io/${{ github.repository_owner }}/spec-loom:${{ needs.versions.outputs.version }}
+          format: cyclonedx-json
+          output-file: spec-loom-${{ needs.versions.outputs.version }}.cdx.json
+          upload-artifact: true
+          upload-release-assets: false
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with: { name: sbom, path: "spec-loom-*.cdx.json" }
 
   python:
     needs: versions
@@ -108,7 +120,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   github-release:
-    needs: [versions, python, npm]
+    needs: [versions, images, python, npm]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -116,6 +128,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: python-dist, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: sbom, path: dist }
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

@@ -1,0 +1,4 @@
+# Findings reviewed and accepted. Format: <commit>:<file>:<rule>:<line> (gitleaks fingerprint).
+# Fake private key planted by the fix-loop test to prove the security gate catches leaks; the test now builds it at
+# runtime, this entry covers the commit that introduced the literal.
+5e2d0260786874143064700fc59ea0e691967a9a:apps/api/tests/test_fix_loop.py:private-key:16

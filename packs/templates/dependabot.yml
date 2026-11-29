@@ -1,0 +1,14 @@
+# .github/dependabot.yml — keep dependencies, base images and actions patched. One entry per ecosystem the product uses.
+version: 2
+updates:
+  - package-ecosystem: <npm | pip | nuget | gradle | gomod>
+    directory: /<lane folder>
+    schedule: { interval: weekly }
+    groups:
+      security: { applies-to: security-updates, patterns: ["*"] }
+  - package-ecosystem: docker
+    directory: /<folder with a Dockerfile>
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

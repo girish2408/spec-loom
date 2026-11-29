@@ -50,7 +50,7 @@ def init_engine(url: str | None = None) -> None:
 
 def _add_missing_columns(engine) -> None:
     """Additive in-place upgrade: add nullable columns that newer versions introduced (no destructive changes)."""
-    from sqlalchemy import inspect, text
+    from sqlalchemy import DDL, inspect
 
     inspector = inspect(engine)
     with engine.begin() as conn:
@@ -60,14 +60,18 @@ def _add_missing_columns(engine) -> None:
                 if column.name in existing:
                     continue
                 ddl_type = column.type.compile(dialect=engine.dialect)
-                conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {ddl_type}'))
+                quote = engine.dialect.identifier_preparer.quote
+                # Identifiers come from SpecLoom's own models (never user input) and are quoted by the dialect.
+                ddl = f"ALTER TABLE {quote(table.name)} ADD COLUMN {quote(column.name)} {ddl_type}"
+                conn.execute(DDL(ddl))
 
 
 @contextmanager
 def session_scope() -> Iterator[Session]:
     if _SessionLocal is None:
         init_engine()
-    assert _SessionLocal is not None
+    if _SessionLocal is None:  # explicit: asserts vanish under python -O
+        raise RuntimeError("internal invariant failed: _SessionLocal is not None")
     session = _SessionLocal()
     try:
         yield session

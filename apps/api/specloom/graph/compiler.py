@@ -261,7 +261,10 @@ def _release_tail(
         if first:
             n.append(_gate(f"g.contract.{name}", f"API matches the frozen contract · {name}", 5, [last],
                            "contract_test", environment=name, fix_targets=backend_keys or [key], max_loops=FIX_LOOPS))
-            last = f"g.contract.{name}"
+            # attack the running app (OWASP ZAP baseline) before anyone is asked to promote it
+            n.append(_gate(f"g.dast.{name}", f"Dynamic security scan (DAST) · {name}", 5, [f"g.contract.{name}"],
+                           "dast", environment=name, fix_targets=code_keys or [key], max_loops=FIX_LOOPS))
+            last = f"g.dast.{name}"
             if perf:
                 perf_key = "t18.perf" if numbered else "w5.perf"
                 perf_text = ("Write k6 scripts in tests/perf/: smoke.js (1 user, 1 minute), scalability.js (ramp "
@@ -277,7 +280,8 @@ def _release_tail(
                                environment=name, fix_targets=[perf_key, *backend_keys], max_loops=FIX_LOOPS))
                 last = "g.perf"
         prev_deps = [last]
-    assert last is not None
+    if last is None:  # explicit: asserts vanish under python -O
+        raise RuntimeError("internal invariant failed: last is not None")
     return last
 
 

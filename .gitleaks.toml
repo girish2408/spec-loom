@@ -1,0 +1,14 @@
+# gitleaks configuration for SpecLoom's own repository. Default rules, plus an allowlist for the fake keys tests use.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials used only by the test suite and documentation examples"
+regexes = [
+  '''sk-ant-(acme|platform|abcdefghijklmnop)[-0-9]*''',
+  '''slt_(platform|example|test)[A-Za-z0-9_]*''',
+]
+paths = [
+  '''apps/web/node_modules/''',
+  '''apps/web/\.next/''',
+]
