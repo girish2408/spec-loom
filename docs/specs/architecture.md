@@ -91,6 +91,18 @@ Per-door graphs:
    committed; uncommitted changes no running task owns are reverted (Article IV). A task still failing after its
    last loop fails the run (subject to the gate fix loops upstream).
 
+8. **Playbooks.** The compiler decides *where* a task sits (wave, lane, dependencies, owned paths). What the agent
+   is *told* comes from markdown in `packs/` (see §6): after the graph is built, `apply_playbooks()` replaces each
+   agent's one-line instruction with: its role persona (`packs/roles/`), the one-liner as "This run" context, the
+   playbook body (`packs/playbooks/<id>.md`), the files to read first, the template for every document it writes
+   (`packs/templates/`), the required headings, and the definition of done. The playbook's `required_sections`
+   become the task loop's heading checks (rule 7). `attach_review_guides()` gives every approval its checklist from
+   `packs/review-guides/`; an L0 sign-off also lists the task's own definition of done. An Org Profile may name an
+   overlay (`playbooks: {overlay: overlays/<company>}`) whose files replace defaults with the same id; the overlay
+   must live inside the packs folder. Playbook ids: `T00`–`T11`, `build` (T12–T14 per lane), `T15`–`T19`, `CR-*`
+   (change door), `AD-*` (adopt door), `OP-*` (rollback, destroy). Placeholders: `{{lane}}`, `{{scope}}`, `{{verb}}`,
+   `{{environment}}`, `{{cloud}}`, `{{region}}`, `{{change_id}}`, `{{product}}`.
+
 ## 5. Harness Adapter interface
 ```python
 class HarnessAdapter(Protocol):
@@ -108,6 +120,13 @@ Profile and the guardrail pack, so behaviour is consistent across harnesses.
 - `packs/stacks/*.yaml` — company standard stacks: layers, scaffolding hints, lint/test commands per lane.
 - `packs/guardrails/<name>/pack.yaml` + `steering/*.md` + `policies/*` — cloud, security, cost, provisioning rules.
 - `packs/org-profiles/*.yaml` — approval chain, standards, default stack, default guardrail pack, budgets.
+- `packs/playbooks/*.md` — one per task: front matter (`id`, `title`, `role`, `reads`, `templates`,
+  `required_sections`, `done_when`) and the steps, in markdown.
+- `packs/templates/*.md` — skeletons for the documents a product gets (intake, assumptions, BRD, NFR, PRD, UX,
+  architecture, ADR, threat model, infra plan, infra request, review, test plan, traceability, release notes,
+  runbook, change intake/delta/impact, assessment, gap plan).
+- `packs/roles/*.md` — the persona each agent role takes.
+- `packs/review-guides/*.md` — what a human checks at each approval (`applies_to` node-key patterns).
 
 ## 7. Output isolation
 `workspace.create_product()` resolves the target under `SPECLOOM_WORKSPACE` and refuses any path inside the

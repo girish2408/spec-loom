@@ -156,6 +156,10 @@ def node_dict(n: Node) -> dict[str, Any]:
         "task_no": (n.params or {}).get("task_no"),
         "task_loops": (n.params or {}).get("task_loops_used", 0),
         "gate_loops": (n.params or {}).get("loops_used", 0),
+        "playbook": (n.params or {}).get("playbook"),
+        "playbook_source": (n.params or {}).get("playbook_source"),
+        "done_when": (n.params or {}).get("done_when") or [],
+        "instructions": n.instructions if n.handler == "agent" else "",
         "started_at": n.started_at.isoformat() if n.started_at else None,
         "finished_at": n.finished_at.isoformat() if n.finished_at else None,
     }
@@ -206,7 +210,7 @@ def create_ops_run(run_id: int, op: str, environment: str, tag: str | None, acto
     if harness_id != "simulated" and not (readiness and readiness["ready"]):
         raise ServiceError(f"{cloud['name']} is not ready: {readiness['note'] if readiness else 'worker offline'}")
     try:
-        nodes = compile_ops(op, environment, cloud, project.slug, packs.get_stack(project.stack), tag)
+        nodes = compile_ops(op, environment, cloud, project.slug, packs.get_stack(project.stack), tag, org=org)
     except ValueError as exc:
         raise ServiceError(str(exc)) from exc
     with session_scope() as s:

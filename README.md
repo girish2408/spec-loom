@@ -119,7 +119,11 @@ spec-loom/
 │   ├── stacks/              # company standard stacks (web, mobile, backend presets)
 │   ├── guardrails/          # infra + security rule packs (default-secure, enterprise-azure)
 │   ├── org-profiles/        # per-company profile: approvals, roles, environments, standards, budgets
-│   └── clouds/              # deployment targets: local, Railway, Azure, AWS, GCP
+│   ├── clouds/              # deployment targets: local, Railway, Azure, AWS, GCP
+│   ├── playbooks/           # one markdown playbook per task (T00–T19, change, adopt, ops): steps + definition of done
+│   ├── templates/           # skeletons for every document a product gets (BRD, NFR, PRD, ADR, runbook, …)
+│   ├── roles/               # the persona each agent role takes
+│   └── review-guides/       # what a human checks at each approval
 ├── benchmarks/              # 20 reference ideas + runner + report
 ├── docs/specs/              # NLSpecs — the source of truth for SpecLoom itself
 ├── docker-compose.yml

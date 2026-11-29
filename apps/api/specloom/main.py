@@ -170,6 +170,17 @@ def list_packs(_: Principal = Depends(viewer)) -> dict:
     }
 
 
+@app.get("/playbooks")
+def list_playbooks(org: str = "default", _: Principal = Depends(viewer)) -> dict:
+    """The markdown that drives every task: playbooks, templates, roles and review guides (with org overlay)."""
+    from . import playbooks
+
+    try:
+        return playbooks.catalogue(packs.get_org_profile(org))
+    except (packs.PackError, playbooks.PlaybookError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @app.get("/packs/guardrails/{pack_id}")
 def guardrail_detail(pack_id: str, _: Principal = Depends(viewer)) -> dict:
     try:

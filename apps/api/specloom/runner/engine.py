@@ -474,6 +474,8 @@ class RunManager:
             return
         rnd = self._round(node)
         evidence = self._evidence(run_id, ctx)
+        if guide := (node.params or {}).get("review_guide"):
+            evidence["review_guide"] = guide  # what the human should check (packs/review-guides)
         with session_scope() as s:
             existing = s.scalar(select(Approval).where(Approval.run_id == run_id, Approval.node_key == node.key,
                                                        Approval.round == rnd))

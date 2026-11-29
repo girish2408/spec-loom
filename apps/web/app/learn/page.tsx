@@ -359,7 +359,8 @@ export default function Learn() {
             </p>
             <pre>{`SpecLoomProjects/
   clinicq/                 ← a New idea product (its own git repo)
-    docs/spec/             ← PRD, architecture, contracts, threat model, VERSION
+    docs/spec/             ← intake, assumptions, BRD, NFR, PRD, UX, architecture + ADRs, threat model,
+                             infra plan, contracts, reviews, test plan, traceability, release notes, runbook
     services/api/  apps/web/  apps/mobile/  infra/
   vibe-app-adopted/        ← an Adopted app, migrated to the company stack`}</pre>
           </section>
@@ -424,6 +425,13 @@ export default function Learn() {
               <li>
                 <b>Stack packs</b> (<code>packs/stacks/</code>) — the company standard stack, folder layout and the test
                 command per lane.
+              </li>
+              <li>
+                <b>Playbooks</b> (<code>packs/playbooks/</code>, <code>templates/</code>, <code>roles/</code>,{" "}
+                <code>review-guides/</code>) — plain markdown that tells every task how to do its job: the steps, the
+                template for each document, the headings its loop checks and its definition of done, plus a checklist for
+                every human review. Change how SpecLoom works by editing markdown; see them on the{" "}
+                <Link href="/org">Org Profile</Link> page.
               </li>
             </ul>
             <p>

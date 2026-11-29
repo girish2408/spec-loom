@@ -75,6 +75,10 @@ export type RunNode = {
   task_no: string | null;
   task_loops: number;
   gate_loops: number;
+  playbook: string | null;
+  playbook_source: string | null;
+  done_when: string[];
+  instructions: string;
   started_at: string | null;
   finished_at: string | null;
 };
@@ -117,7 +121,11 @@ export type Evidence = {
   spec_files?: string[];
   gates?: Record<string, string>;
   spent_usd?: number;
+  review_guide?: ReviewGuide;
 };
+export type ReviewGuide = { id: string; title: string; checklist: string[]; read: string[]; note: string; source: string };
+export type LibDoc = { id: string; title: string; file: string; source: string; body: string; meta: Record<string, unknown> };
+export type PlaybookLibrary = { playbooks: LibDoc[]; templates: LibDoc[]; roles: LibDoc[]; review_guides: LibDoc[] };
 export type Approval = {
   id: number;
   node_key: string;

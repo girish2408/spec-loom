@@ -283,12 +283,29 @@ export default function RunBoard() {
                   {node.handler === "agent" && <tr><th>Model tier</th><td>{node.tier}</td></tr>}
                   <tr><th>Depends on</th><td>{node.depends_on.join(", ") || "—"}</td></tr>
                   <tr><th>Owns</th><td>{node.owns.map((o) => <code key={o} style={{ marginRight: 6 }}>{o}</code>)}{node.owns.length === 0 && "—"}</td></tr>
+                  {node.playbook && (
+                    <tr><th>Playbook</th><td><code>packs/playbooks · {node.playbook}</code> <span className="small muted">({node.playbook_source})</span></td></tr>
+                  )}
                   {node.handler === "agent" && <tr><th>Task loops</th><td>{node.task_loops} of 3 used (do → check → fix)</td></tr>}
                   {node.handler === "gate" && <tr><th>Fix loops</th><td>{node.gate_loops} of 3 used</td></tr>}
                   <tr><th>Cost</th><td>{money(node.cost_usd)}</td></tr>
                   <tr><th>Started / finished</th><td>{when(node.started_at)} / {when(node.finished_at)}</td></tr>
                 </tbody>
               </table>
+              {node.done_when.length > 0 && (
+                <div>
+                  <b>Definition of done</b> <span className="small muted">— the task&apos;s own loop checks this before it passes</span>
+                  <ul className="small" style={{ margin: "0.25rem 0 0", paddingLeft: "1.1rem" }}>
+                    {node.done_when.map((d) => <li key={d}>{d}</li>)}
+                  </ul>
+                </div>
+              )}
+              {node.instructions && (
+                <details>
+                  <summary className="small" style={{ cursor: "pointer" }}>Full instructions the agent received</summary>
+                  <pre style={{ whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto" }}>{node.instructions}</pre>
+                </details>
+              )}
               {node.summary && (
                 <div>
                   <b>Result</b>

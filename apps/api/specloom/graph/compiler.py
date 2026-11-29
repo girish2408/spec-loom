@@ -120,7 +120,7 @@ def _build_nodes(
                     handler="agent",
                     depends_on=list(deps),
                     owns=lane_owns(stack, lane),
-                    params={"features": group, "lane": lane},
+                    params={"features": group, "lane": lane, "playbook": "build", "verb": verb},
                     instructions=(
                         f"{verb} the {lane} lane for: {scope}. Code strictly against the frozen contracts in "
                         f"{SPEC}/contracts/. Include unit tests and contract tests. Follow the stack pack layout."
@@ -274,7 +274,7 @@ def _release_tail(
 
 
 def compile_ops(op: str, environment: str, cloud: dict[str, Any], slug: str, stack: dict[str, Any],
-                tag: str | None = None) -> list[NodeSpec]:
+                tag: str | None = None, org: dict[str, Any] | None = None) -> list[NodeSpec]:
     """Ops runs (enterprise.md §5): roll an environment back to a release tag, or destroy it."""
     owns = [f"deploy/{environment}/**"]
     nodes: list[NodeSpec] = []
@@ -305,6 +305,8 @@ def compile_ops(op: str, environment: str, cloud: dict[str, Any], slug: str, sta
     else:
         raise ValueError(f"Unknown ops action {op}")
     _ = stack
+    apply_playbooks(nodes, org, {"environment": environment, "cloud": cloud.get("name", cloud["id"]),
+                                 "product": slug, "tag": tag or ""})
     validate(nodes)
     return nodes
 
@@ -332,7 +334,7 @@ def _agent(no: str, key: str, title: str, wave: int, lane: str, role: str, deps:
     """A numbered spine task (T01..T19). `sections` are headings the task's own loop checks for."""
     return NodeSpec(key=key, title=f"{no} · {title}", wave=wave, lane=lane, role=role, handler="agent",
                     depends_on=deps, owns=owns, instructions=instructions, tier=tier,
-                    params={"task_no": no, "sections": sections or {}})
+                    params={"task_no": no, "sections": sections or {}, "playbook": no})
 
 
 def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> list[NodeSpec]:
@@ -350,7 +352,8 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
                     "its reason in assumptions.md.", tier="cheap",
                     sections={f"{SPEC}/intake.md": ["## Goals", "## Users", "## Scope"]}))
     n.append(_agent("T02", "t02.brd", "Business requirements (BRD)", 1, "business", "product-manager", ["t01.clarify", *rules],
-                    [f"{SPEC}/brd.md"], "Write brd.md: problem, objectives, KPIs, constraints, risks.",
+                    [f"{SPEC}/brd.md", f"{SPEC}/nfr.md"],
+                    "Write brd.md (problem, objectives, KPIs, constraints, risks) and nfr.md (measurable quality targets).",
                     sections={f"{SPEC}/brd.md": ["## Objectives", "## Constraints"]}))
     n.append(_agent("T03", "t03.stories", "Features + user stories", 1, "business", "business-analyst", ["t02.brd"],
                     [f"{SPEC}/prd.md"],
@@ -421,7 +424,8 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
 
     # ---- Quality (W4)
     n.append(_agent("T16", "t16.e2e", "End-to-end tests per user story", 4, "quality", "qa-lead", [after_build],
-                    ["tests/e2e/**"], "Write one end-to-end test per user story against the running stack."))
+                    ["tests/e2e/**", f"{SPEC}/test-plan.md"],
+                    "Write test-plan.md and one end-to-end test per user story against the running stack."))
     n.append(_gate("g.trace", "Every user story has an end-to-end test", 4, ["t16.e2e"], "traceability",
                    fix_targets=["t16.e2e"], max_loops=FIX_LOOPS))
     n.append(_gate("g.tests", "Full test suite", 4, ["t16.e2e"], "test_suite", lanes=lanes,
@@ -434,8 +438,8 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
     # ---- Release (W5-W6): provision -> deploy -> verify resources -> verify live -> performance
     last = _release_tail(n, ["a.release", "g.infra_policy"], intake, stack, org, env, code_keys, numbered=True)
     n.append(_agent("T19", "t19.converge", "Traceability + release notes", 6, "release", "release-manager",
-                    [last], [f"{SPEC}/traceability.md", f"{SPEC}/release-notes.md"],
-                    "Map every story to code, tests and contract operations; list gaps; write release notes.",
+                    [last], [f"{SPEC}/traceability.md", f"{SPEC}/release-notes.md", f"{SPEC}/runbook.md"],
+                    "Map every story to code, tests and contract operations; list gaps; write release notes and the runbook.",
                     tier="cheap", sections={f"{SPEC}/traceability.md": ["## Traceability"]}))
     n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["t19.converge"], "finalize", version="1.0.0"))
     return n
@@ -550,8 +554,11 @@ def compile_graph(
         nodes = _graph_change(intake, stack, org, change_id, env)
     else:
         nodes = _graph_adopt(intake, stack, org, env)
+    apply_playbooks(nodes, org, {"product": intake.name, "change_id": change_id, "cloud": env["cloud"]["name"],
+                                 "region": _region(intake, env)})
     if intake.autonomy == "L0":
         nodes = _signoff_every_task(nodes)
+    attach_review_guides(nodes, org)
     validate(nodes)
     return nodes
 
@@ -604,3 +611,67 @@ def to_dot(nodes: list[NodeSpec], goal: str, budget_usd: float) -> str:
             lines.append(f"  {q(dep)} -> {q(node.key)};")
     lines.append("}")
     return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------- playbooks (architecture.md §4.8)
+
+KEY_PLAYBOOK = {
+    "w0.reproduce": "CR-reproduce", "w0.clarify": "CR-clarify", "w1.delta": "CR-delta", "w1.impact": "CR-impact",
+    "w0.stack": "AD-stack", "w0.coverage": "AD-coverage", "w1.reverse": "AD-reverse-prd", "w1.api": "AD-reverse-api",
+    "w1.schema": "AD-reverse-schema", "w1.characterize": "AD-characterize", "w1.gap": "AD-gap-plan",
+    "w6.evidence": "AD-evidence", "w3.infra": "T11", "w5.perf": "T18", "o.rollback": "OP-rollback",
+    "o.destroy": "OP-destroy",
+}
+
+
+def playbook_id(node: NodeSpec) -> str | None:
+    if node.params.get("playbook"):
+        return str(node.params["playbook"])
+    if node.key in KEY_PLAYBOOK:
+        return KEY_PLAYBOOK[node.key]
+    if node.key.startswith(("w5.deploy.", "t17.deploy.")):
+        return "T17"
+    return None
+
+
+def apply_playbooks(nodes: list[NodeSpec], org: dict[str, Any] | None, values: dict[str, str]) -> None:
+    """Replace each agent's one-line instructions with its playbook. The one-liner stays as 'This run' context."""
+    from .. import playbooks
+
+    lib = playbooks.library(org)
+    if not lib.playbooks:
+        return
+    for node in nodes:
+        if node.handler != "agent":
+            continue
+        pid = playbook_id(node)
+        doc = lib.playbooks.get(pid or "")
+        if doc is None:
+            continue
+        features = node.params.get("features") or []
+        local = {**values, "lane": str(node.params.get("lane") or node.lane),
+                 "scope": ", ".join(features) if features else "all features in the PRD",
+                 "verb": str(node.params.get("verb") or "Build"),
+                 "environment": str(node.params.get("environment") or values.get("environment", ""))}
+        out = playbooks.render(lib, doc, node.instructions, local, node.role)
+        node.instructions = out.instructions
+        if out.role:
+            node.role = out.role
+        if out.sections:
+            node.params["sections"] = {**(node.params.get("sections") or {}), **out.sections}
+        node.params.update({"playbook": doc.id, "playbook_source": doc.source, "done_when": out.done_when})
+
+
+def attach_review_guides(nodes: list[NodeSpec], org: dict[str, Any] | None) -> None:
+    """Give every human approval its checklist, so a reviewer knows what to check (enterprise.md §6)."""
+    from .. import playbooks
+
+    lib = playbooks.library(org)
+    by_key = {n.key: n for n in nodes}
+    for node in nodes:
+        if node.handler != "approval" or not (guide := playbooks.guide_params(lib, node.key)):
+            continue
+        task = by_key.get(node.key[2:]) if node.key.startswith("s.") else None
+        if task is not None and task.params.get("done_when"):  # L0 sign-off: check the task's own definition of done
+            guide["checklist"] = [*guide["checklist"], *task.params["done_when"]]
+        node.params["review_guide"] = guide

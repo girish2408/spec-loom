@@ -95,8 +95,18 @@ def _content(path: str, task: TaskEnvelope) -> str:
     return (
         f"# {task.title}\n\n{BANNER}\n"
         f"**Product:** {product.get('name')}  \n**Role:** {task.role}  \n**Task:** `{task.node_key}`\n\n"
-        f"## Scope\n{feature_lines}\n{section_text}\n## What a real harness would deliver\n{task.instructions}\n"
+        f"## Scope\n{feature_lines}\n{section_text}\n## What a real harness would deliver\n{_brief(task)}\n"
     )
+
+
+def _brief(task: TaskEnvelope) -> str:
+    """Name the playbook instead of pasting it: playbook examples (US-07, F03 …) must not leak into demo specs."""
+    playbook = task.params.get("playbook")
+    if not playbook:
+        return task.instructions
+    done = "\n".join(f"- {d}" for d in task.params.get("done_when") or [])
+    return (f"The full playbook `{playbook}` ({task.params.get('playbook_source', 'default')}) from "
+            f"packs/playbooks/, ending with this definition of done:\n{done}").replace("US-", "US‑").replace("F0", "F‑0")
 
 
 class SimulatedHarness:
