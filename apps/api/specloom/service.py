@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from . import audit, governance, packs, workspace
+from . import audit, governance, packs, repos, workspace
 from .config import get_settings
 from .db import session_scope
 from .graph import compile_graph, to_dot
@@ -56,6 +56,28 @@ def _tenant_ready(tenant: str, harness: str) -> None:
     if os.environ.get("SPECLOOM_TENANT_KEY_FALLBACK") == "1":
         return
     raise ServiceError(f"Your organisation has no key for '{harness}' yet. An admin adds it in Settings → Keys.")
+
+
+def _attach_code_index(product_dir: Path, slug: str, intake: Intake, nodes: list[Any]) -> None:
+    """Large codebases: each agent task gets the files most relevant to it, not the whole repository."""
+    import json
+
+    try:
+        idx = repos.index(product_dir)
+    except OSError:
+        return
+    if idx["n"] < 30:  # small repos: the agent can look around itself
+        return
+    folder = workspace.workspace_root() / ".index"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{slug}.json").write_text(json.dumps({k: v for k, v in idx.items() if k != "df"}), encoding="utf-8")
+    for node in nodes:
+        if node.handler != "agent":
+            continue
+        block = repos.context_block(idx, " ".join([node.title, intake.name, intake.description,
+                                                   *node.params.get("features", [])]))
+        if block:
+            node.instructions = f"{node.instructions}\n\n{block}"
 
 
 def _create_project(intake: Intake, actor: str, tenant: str) -> dict[str, Any]:
@@ -110,11 +132,28 @@ def _create_project(intake: Intake, actor: str, tenant: str) -> dict[str, Any]:
             if not intake.target_product:  # explicit: asserts vanish under python -O
                 raise RuntimeError("internal invariant failed: intake.target_product")
             product_dir = workspace.resolve_target(intake.target_product)
+            external = intake.target_product.startswith(("https://", "git@"))
+            if external:  # someone else's repository: follow its conventions, deliver a pull request
+                stack = repos.stack_from_repo(product_dir, stack)
+                lanes = [x for x in stack.get("lanes", {}) if x != "docs"]
+                intake = intake.model_copy(update={
+                    "deliver_as": intake.deliver_as or "pull_request",
+                    "affected_lanes": intake.affected_lanes or lanes})
             intake = _cloud_rules_for_change(product_dir, intake)
             cr_ref = _claim_cr(product_dir, intake)
             intake = intake.model_copy(update={"cr_ref": cr_ref})
-            branch = f"change/{cr_ref.lower()}-{datetime.now(UTC):%m%d%H%M%S}-{slug}"[:120]
+            prefix = (stack.get("repo_conventions") or {}).get("branch_prefix", "change/")
+            branch = f"{prefix}{cr_ref.lower()}-{datetime.now(UTC):%m%d%H%M%S}-{slug}"[:120]
             workspace.create_branch(product_dir, branch)
+        elif intake.adopt_mode == "in_place":
+            if not intake.source_git_url:
+                raise ServiceError("Adopting in place needs the repository's Git URL (source_git_url)")
+            product_dir = workspace.resolve_target(intake.source_git_url)
+            stack = repos.stack_from_repo(product_dir, stack)
+            prefix = (stack.get("repo_conventions") or {}).get("branch_prefix", "feature/")
+            branch = f"{prefix}specloom-adopt-{datetime.now(UTC):%m%d%H%M%S}"[:120]
+            workspace.create_branch(product_dir, branch)
+            extra["_source_dir"] = str(product_dir)
         else:
             source_dir = workspace.resolve_source(intake.source_path, intake.source_git_url, slug)
             product_dir = workspace.unique_dir(f"{slug}-adopted")
@@ -129,6 +168,8 @@ def _create_project(intake: Intake, actor: str, tenant: str) -> dict[str, Any]:
     change_id = intake.cr_ref.lower() if intake.cr_ref else "c1"
     lessons = governance.lessons_for(org["id"], intake.stack, intake.deploy_target, tenant)
     nodes = compile_graph(intake, stack, org, change_id=change_id, guardrails=guardrails, cloud=cloud, lessons=lessons)
+    if intake.door in ("change", "adopt"):
+        _attach_code_index(product_dir, slug, intake, nodes)
     applied = {ref for spec in nodes for ref in spec.params.get("lessons", [])}
     dot = to_dot(nodes, intake.name, budget)
     intake_data = {**intake.model_dump(), **extra}

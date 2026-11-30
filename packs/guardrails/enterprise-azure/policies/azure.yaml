@@ -1,0 +1,44 @@
+# Azure infrastructure rules (Terraform azurerm, Bicep, Helm), based on Microsoft's Well-Architected Framework
+# security pillar and Azure Security Benchmark v3. Each rule fails the infra policy gate when its pattern matches.
+exclude: ["node_modules/**", ".git/**", "docs/**", "**/*.lock"]
+rules:
+  - id: az-public-network-access
+    description: PaaS services must not allow public network access (use private endpoints)
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)public_network_access_enabled\\s*=\\s*true|publicNetworkAccess:\\s*'Enabled'"
+  - id: az-tls-minimum
+    description: Minimum TLS version is 1.2
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)min(imum)?_?tls_?version\\s*[=:]\\s*['\"]?(TLS1_0|TLS1_1|1\\.0|1\\.1)"
+  - id: az-https-only
+    description: Web apps and storage accept HTTPS only
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)https_only\\s*=\\s*false|httpsOnly:\\s*false|enable_https_traffic_only\\s*=\\s*false|supportsHttpsTrafficOnly:\\s*false"
+  - id: az-storage-public-blob
+    description: Storage accounts must not allow anonymous blob access
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)allow_nested_items_to_be_public\\s*=\\s*true|allowBlobPublicAccess:\\s*true"
+  - id: az-acr-admin-user
+    description: Container registries use Entra ID, not the admin user
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)admin_enabled\\s*=\\s*true|adminUserEnabled:\\s*true"
+  - id: az-aks-local-accounts
+    description: AKS uses Entra ID; local accounts disabled
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)local_account_disabled\\s*=\\s*false|disableLocalAccounts:\\s*false"
+  - id: az-keyvault-purge-protection
+    description: Key Vault has purge protection on
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)purge_protection_enabled\\s*=\\s*false|enablePurgeProtection:\\s*false"
+  - id: az-sql-firewall-open
+    description: No database firewall rule open to the whole internet
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)start_ip_address\\s*=\\s*\"0\\.0\\.0\\.0\"\\s*\\n\\s*end_ip_address\\s*=\\s*\"255\\.255\\.255\\.255\"|startIpAddress:\\s*'0\\.0\\.0\\.0'[\\s\\S]{0,80}endIpAddress:\\s*'255\\.255\\.255\\.255'"
+  - id: az-nsg-any-inbound
+    description: No network security rule allowing inbound from any source on SSH/RDP
+    files: ["*.tf", "*.bicep"]
+    pattern: "(?i)destination_port_ranges?\\s*=\\s*\\[?\"(22|3389)\"[\\s\\S]{0,200}source_address_prefix\\s*=\\s*\"(\\*|0\\.0\\.0\\.0/0|Internet)\""
+  - id: k8s-privileged
+    description: Pods never run privileged or as root
+    files: ["*.yaml", "*.yml", "*.tpl"]
+    pattern: "(?i)privileged:\\s*true|runAsUser:\\s*0\\b|allowPrivilegeEscalation:\\s*true"

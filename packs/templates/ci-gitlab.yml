@@ -1,0 +1,25 @@
+# .gitlab-ci.yml — build, test and scan on every merge request. Same checks as SpecLoom's gates.
+stages: [test, security, deploy]
+test:
+  stage: test
+  image: <image with the lane's toolchain>
+  script:
+    - <install + lint + test for each lane>
+semgrep:
+  stage: security
+  image: semgrep/semgrep
+  script: [semgrep scan --config p/owasp-top-ten --config p/cwe-top-25 --error .]
+secrets:
+  stage: security
+  image: { name: ghcr.io/gitleaks/gitleaks:v8.21.2, entrypoint: [""] }
+  variables: { GIT_DEPTH: "0" }
+  script: [gitleaks detect --source . --redact]
+dependencies:
+  stage: security
+  image: { name: aquasec/trivy:0.69.3, entrypoint: [""] }
+  script: [trivy fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .]
+deploy_staging:
+  stage: deploy
+  environment: { name: staging }
+  rules: [{ if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH' }]
+  script: [<helm upgrade --install --atomic --wait …>]

@@ -460,6 +460,66 @@ def incoming_route(request_id: int, body: IncomingRoute, who: Principal = Depend
     return row
 
 
+class ProgrammeBody(BaseModel):
+    name: str = Field(pattern=r"^[a-z0-9-]{2,80}$")
+    repos: list[dict] = Field(min_length=1, max_length=200)
+    uses: list[dict] = Field(default_factory=list, max_length=2000)
+
+
+@app.post("/programmes", status_code=201)
+def programme_save(body: ProgrammeBody, who: Principal = Depends(architect)) -> dict:
+    """A multi-repo programme: its repositories and the operations each one calls on the others."""
+    from . import programmes
+
+    try:
+        saved = programmes.save(body.model_dump())
+    except programmes.ProgrammeError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    audit.record(who.subject, "programme.save", f"programme:{body.name}")
+    return saved
+
+
+@app.get("/programmes")
+def programme_list(who: Principal = Depends(viewer)) -> list[dict]:
+    from . import programmes
+
+    return programmes.listing()
+
+
+@app.post("/programmes/{name}/sync")
+def programme_sync(name: str, who: Principal = Depends(architect)) -> dict:
+    from . import programmes
+
+    try:
+        return programmes.sync(name)
+    except programmes.ProgrammeError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/programmes/{name}/check")
+def programme_check(name: str, who: Principal = Depends(viewer)) -> dict:
+    """Every operation a consumer relies on still exists in its provider's contract."""
+    from . import programmes
+
+    try:
+        manifest = programmes.load(name)
+        problems = programmes.check(manifest, programmes.contracts_on_disk(name))
+    except programmes.ProgrammeError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"ok": not problems, "problems": problems, "order": programmes.order(manifest)}
+
+
+@app.get("/programmes/{name}/impact")
+def programme_impact(name: str, repo: str, ops: str = "", who: Principal = Depends(viewer)) -> dict:
+    """Which repos must change (and in which order) when `repo` changes these operations."""
+    from . import programmes
+
+    try:
+        return programmes.impact(programmes.load(name), repo, [o for o in ops.split(",") if o])
+    except programmes.ProgrammeError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 class OpsRequest(BaseModel):
     op: Literal["rollback", "destroy"]
     environment: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")

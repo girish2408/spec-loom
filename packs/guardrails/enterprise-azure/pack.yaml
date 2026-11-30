@@ -8,7 +8,9 @@ extends: default-secure
 cloud:
   provider: azure
   allowed_regions: [uaenorth, uaecentral]
-  allowed_services: [container-apps, app-service, postgres-flexible, key-vault, storage, front-door, monitor]
+  allowed_services: [container-apps, app-service, aks, acr, postgres-flexible, sql-database, key-vault, storage,
+                     front-door, application-gateway, private-endpoint, monitor, log-analytics]
+  iac: [terraform, bicep]       # Bicep is allowed in this pack; the default pack uses Terraform/OpenTofu only
   forbidden_services: [public-ip-on-vm]
   naming: "{org}-{app}-{env}-{svc}"
   tags_required: [owner, cost-center, env, data-classification]

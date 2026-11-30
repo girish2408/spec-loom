@@ -1,0 +1,17 @@
+id: node-nestjs
+name: Node.js + NestJS
+description: NestJS on Node 22 (LTS) with TypeScript end to end, Next.js web, PostgreSQL.
+layers:
+  web: { framework: "Next.js 16 + TypeScript", ui: "Tailwind CSS + shadcn/ui", tests: "Vitest + Playwright" }
+  mobile: { framework: "React Native + Expo", tests: "Jest + Maestro" }
+  backend: { framework: "NestJS 11 (Node 22, TypeScript)", tests: "Jest + Supertest + Testcontainers", orm: "Prisma" }
+  data: { primary: "PostgreSQL 16", cache: "Redis 7" }
+  infra: { iac: "Terraform", deploy: "Helm on Kubernetes or containers", local: "Docker Compose", ci: "GitHub Actions / Azure DevOps / GitLab" }
+lanes:
+  backend: { owns: ["services/api/**"], lint: "npm --prefix services/api run lint", test: "npm --prefix services/api test" }
+  web: { owns: ["apps/web/**"], lint: "npm --prefix apps/web run lint", test: "npm --prefix apps/web test" }
+  mobile: { owns: ["apps/mobile/**"], test: "npm --prefix apps/mobile test" }
+  ios: { owns: ["apps/mobile/ios/**"], test: "npm --prefix apps/mobile test" }
+  android: { owns: ["apps/mobile/android/**"], test: "npm --prefix apps/mobile test" }
+  infra: { owns: ["infra/**", "deploy/helm/**", "docker-compose.yml", ".github/**", "azure-pipelines.yml", ".gitlab-ci.yml"], test: "docker compose config -q" }
+  docs: { owns: ["docs/**", "README.md"] }

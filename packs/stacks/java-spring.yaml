@@ -1,0 +1,17 @@
+id: java-spring
+name: Java 21 + Spring Boot
+description: Spring Boot 3 on Java 21 (LTS), React or Angular web, PostgreSQL. Common bank and enterprise standard.
+layers:
+  web: { framework: "React 19 + TypeScript (or Angular 18)", ui: "company design system", tests: "Vitest + Playwright" }
+  mobile: { framework: "React Native + Expo", tests: "Jest + Maestro" }
+  backend: { framework: "Spring Boot 3 (Java 21), Spring Security, Spring Data JPA", tests: "JUnit 5 + Testcontainers", build: "Maven" }
+  data: { primary: "PostgreSQL 16", cache: "Redis 7", migrations: "Flyway" }
+  infra: { iac: "Terraform", deploy: "Helm on Kubernetes or containers", local: "Docker Compose", ci: "GitHub Actions / Azure DevOps / GitLab" }
+lanes:
+  backend: { owns: ["services/api/**"], lint: "cd services/api && mvn -q -DskipTests verify", test: "cd services/api && mvn -q test" }
+  web: { owns: ["apps/web/**"], lint: "npm --prefix apps/web run lint", test: "npm --prefix apps/web test" }
+  mobile: { owns: ["apps/mobile/**"], test: "npm --prefix apps/mobile test" }
+  ios: { owns: ["apps/mobile/ios/**"], test: "npm --prefix apps/mobile test" }
+  android: { owns: ["apps/mobile/android/**"], test: "npm --prefix apps/mobile test" }
+  infra: { owns: ["infra/**", "deploy/helm/**", "docker-compose.yml", ".github/**", "azure-pipelines.yml", ".gitlab-ci.yml"], test: "docker compose config -q" }
+  docs: { owns: ["docs/**", "README.md"] }
