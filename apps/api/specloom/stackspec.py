@@ -108,8 +108,10 @@ def validate(stack: dict[str, Any], root: Path | None = None) -> list[str]:
                 and lane not in ("ios", "android"):
             problems.append(f"{sid}: lane {lane} has no test command")
     if tier == "certified":
-        golden = (root or _packs_dir().parent) / "benchmarks" / "golden-projects" / sid
-        if not (golden / "golden.yaml").is_file():
+        # The golden projects live in the SpecLoom repository (CI proves them weekly); an installed package does not
+        # ship them, so the check only applies where the benchmarks folder exists.
+        bench = (root or _packs_dir().parent) / "benchmarks" / "golden-projects"
+        if bench.is_dir() and not (bench / sid / "golden.yaml").is_file():
             problems.append(f"{sid}: certified needs a golden project at benchmarks/golden-projects/{sid}/golden.yaml")
     return problems
 
