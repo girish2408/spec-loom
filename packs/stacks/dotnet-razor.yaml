@@ -1,0 +1,49 @@
+# ASP.NET Core Razor Pages (server-rendered) — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: dotnet-razor
+name: ASP.NET Core Razor Pages (server-rendered)
+tier: community
+kind: web
+description: Server-rendered ASP.NET Core 10 with Razor Pages and htmx, EF Core, SQL Server or PostgreSQL.
+layers:
+  backend:
+    framework: ASP.NET Core 10 Razor Pages + htmx
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: csharp
+    version: '10.0'
+    framework: ASP.NET Core 10 Razor Pages + htmx
+    integration: WebApplicationFactory + Testcontainers
+    e2e: Playwright for .NET (+ axe)
+    build: dotnet publish -c Release
+    container: mcr.microsoft.com/dotnet/aspnet:10.0 chiseled, non-root
+    architecture:
+      tool: NetArchTest
+      config: tests/Architecture.Tests
+lanes:
+  backend:
+    owns:
+    - src/**
+    lint: dotnet format --verify-no-changes
+    test: dotnet test
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

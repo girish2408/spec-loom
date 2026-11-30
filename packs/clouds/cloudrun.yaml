@@ -1,0 +1,15 @@
+id: cloudrun
+name: Google Cloud Run
+description: Cloud Run services + Cloud SQL for PostgreSQL (private IP) + Secret Manager, OpenTofu.
+provider: gcp
+default_region: me-central1
+credentials: [GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT]
+cli: gcloud
+deploy: |
+  OpenTofu in infra/cloudrun/: Artifact Registry, one Cloud Run service per container with its own service account
+  (least privilege), min instances 0 outside production, Direct VPC egress to Cloud SQL for PostgreSQL with private
+  IP and PITR, secrets mounted from Secret Manager, a global external Application Load Balancer with Cloud Armor
+  and a serverless NEG for public apps. Deploy new revisions with traffic splitting (canary 10% → 100%) and roll back
+  by moving traffic. Write deploy/outputs.json with web_url, api_url and the service names.
+verify: "gcloud run services list --region {region} --format='value(metadata.name)' | grep -c {slug}"
+state_backend: OpenTofu state in a GCS backend with object versioning; never locally.

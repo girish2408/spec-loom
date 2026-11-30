@@ -1,0 +1,49 @@
+# Serverless functions (Lambda, Azure Functions, Cloud Run functions) — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: serverless
+name: Serverless functions (Lambda, Azure Functions, Cloud Run functions)
+tier: community
+kind: serverless
+description: TypeScript handlers on Node 22 behind an API gateway, one function per use case, managed database; deploy with the serverless-aws,
+  serverless-azure or serverless-gcp target.
+layers:
+  backend:
+    framework: Function handlers (AWS Lambda / Azure Functions v4 / Cloud Run functions) with Middy or the platform SDK
+  data:
+    primary: DynamoDB / Cosmos DB / Firestore (per target)
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: typescript
+    version: '22'
+    framework: Function handlers (AWS Lambda / Azure Functions v4 / Cloud Run functions) with Middy or the platform SDK
+    integration: Vitest + Testcontainers (DynamoDB Local / Cosmos emulator / Firestore emulator)
+    e2e: Playwright API tests against the deployed stage
+    build: esbuild bundle per function
+    container: 'n/a: deployed as function packages (zip) by the IaC'
+    architecture:
+      tool: dependency-cruiser
+      config: services/functions/.dependency-cruiser.cjs
+lanes:
+  backend:
+    owns:
+    - services/functions/**
+    lint: npm --prefix services/functions run lint
+    test: npm --prefix services/functions test
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

@@ -1,0 +1,63 @@
+# Flutter + FastAPI — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: flutter
+name: Flutter + FastAPI
+tier: community
+kind: mobile
+description: Flutter (Dart) for iOS and Android from one code base, Riverpod, FastAPI backend.
+layers:
+  mobile:
+    framework: Flutter (Riverpod, go_router)
+  backend:
+    framework: FastAPI
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  mobile:
+    language: dart
+    framework: Flutter (Riverpod, go_router)
+    integration: flutter_test with mocktail + integration_test
+    e2e: integration_test + Maestro
+    build: flutter build ipa / appbundle (fastlane)
+    container: 'n/a: ships through the App Store and Google Play'
+  backend:
+    language: python
+    version: '3.12'
+    framework: FastAPI
+    integration: pytest + Testcontainers (PostgreSQL)
+    e2e: Playwright / Maestro against the running stack
+    build: uv build
+    container: python:3.12-slim multi-stage, non-root, read-only filesystem
+    architecture:
+      tool: import-linter
+      config: services/api/.importlinter
+lanes:
+  mobile:
+    owns:
+    - apps/mobile/**
+    lint: cd apps/mobile && flutter analyze --fatal-infos
+    test: cd apps/mobile && flutter test --coverage
+  backend:
+    owns:
+    - services/api/**
+    lint: cd services/api && ruff check .
+    test: cd services/api && pytest -q --cov --cov-branch --cov-fail-under=80
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

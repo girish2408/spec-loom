@@ -839,8 +839,9 @@ def human_lanes(nodes: list[NodeSpec], intake: Intake) -> None:
             node.title = f"👤 {node.title}"[:220]
 
 
-CI_TEMPLATES = {"azure": ("azure-pipelines.yml", "ci-azure-pipelines.yml"), "gitlab": (".gitlab-ci.yml", "ci-gitlab.yml")}
-KUBERNETES_TARGETS = {"aks", "eks"}
+CI_TEMPLATES = {"azure": ("azure-pipelines.yml", "ci-azure-pipelines.yml"), "gitlab": (".gitlab-ci.yml", "ci-gitlab.yml"),
+                "jenkins": ("Jenkinsfile", "ci-jenkins.groovy"), "bitbucket": ("bitbucket-pipelines.yml", "ci-bitbucket.yml")}
+KUBERNETES_TARGETS = {"aks", "eks", "gke", "openshift"}
 
 
 def platform_templates(nodes: list[NodeSpec], org: dict[str, Any], deploy_target: str) -> None:

@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 Door = Literal["new", "change", "adopt"]
 Platform = Literal["web", "ios", "android", "api", "desktop"]
 Autonomy = Literal["L0", "L1", "L2", "L3"]
-DeployTarget = Literal["local", "railway", "azure", "aws", "gcp", "aks", "eks"]
+DeployTarget = Literal["local", "railway", "azure", "aws", "gcp", "aks", "eks", "gke", "cloudrun", "aca", "openshift",
+                       "serverless-aws", "serverless-azure", "serverless-gcp"]
 Cloud = Literal["railway", "azure", "aws", "gcp"]
 
 _GIT_URL = re.compile(r"^(https://|git@)[\w.@:/\-~]+(\.git)?/?$")

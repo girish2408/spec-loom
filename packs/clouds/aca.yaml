@@ -1,0 +1,15 @@
+id: aca
+name: Azure Container Apps
+description: Container Apps environment + Azure Database for PostgreSQL (private) + Key Vault, OpenTofu or Bicep.
+provider: azure
+default_region: uaenorth
+credentials: [AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID]
+cli: az
+deploy: |
+  OpenTofu (or Bicep) in infra/aca/: resource group {slug}-{env}, a workload-profiles Container Apps environment in a
+  VNet (zone redundant in production), ACR, user-assigned managed identity per app with AcrPull and Key Vault Secrets
+  User, Azure Database for PostgreSQL flexible server with private access and PITR, Key Vault references for secrets,
+  Log Analytics, Front Door with WAF for public apps. Revisions in multiple-revision mode for blue-green/canary
+  traffic splitting. Write deploy/outputs.json with web_url, api_url and the container app names.
+verify: "az containerapp list -g {slug}-{env} --query 'length(@)'"
+state_backend: OpenTofu state in an Azure Storage account backend (azurerm) with state locking; never locally.

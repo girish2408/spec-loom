@@ -1,0 +1,53 @@
+# Event-driven services (Kafka or Azure Service Bus) — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: event-driven
+name: Event-driven services (Kafka or Azure Service Bus)
+tier: community
+kind: event-driven
+description: Spring Boot 4.1 services on Java 21 with Spring Cloud Stream (Kafka or Service Bus binder), transactional outbox, AsyncAPI contracts,
+  PostgreSQL per service.
+layers:
+  backend:
+    framework: Spring Boot 4.1 + Spring Cloud Stream
+  data:
+    primary: PostgreSQL 17 per service
+    broker: Apache Kafka or Azure Service Bus
+    schema_registry: Apicurio / Confluent / Azure Schema Registry
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: java
+    version: '21'
+    framework: Spring Boot 4.1 + Spring Cloud Stream
+    frameworks:
+      spring-boot: '4.1'
+    integration: Testcontainers (Kafka / Service Bus emulator, PostgreSQL)
+    e2e: end-to-end event flow tests against the running services
+    build: mvn -B verify
+    container: eclipse-temurin:21-jre, non-root
+    architecture:
+      tool: ArchUnit
+      config: services/*/src/test/java/**/ArchitectureTest.java
+lanes:
+  backend:
+    owns:
+    - services/**
+    lint: mvn -q -f services/pom.xml checkstyle:check
+    test: mvn -q -f services/pom.xml verify
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

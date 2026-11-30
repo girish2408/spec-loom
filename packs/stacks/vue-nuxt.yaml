@@ -1,0 +1,49 @@
+# Vue / Nuxt — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: vue-nuxt
+name: Vue / Nuxt
+tier: community
+kind: web
+description: Nuxt 4 (Vue 3) with server routes (Nitro) for the backend-for-frontend, Pinia, PostgreSQL via Drizzle.
+layers:
+  web:
+    framework: Nuxt 4 (Vue 3, Nitro server routes)
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  web:
+    language: typescript
+    version: '22'
+    framework: Nuxt 4 (Vue 3, Nitro server routes)
+    integration: Vitest + @nuxt/test-utils
+    e2e: Playwright (+ axe, screenshots)
+    build: nuxt build
+    container: node:22-alpine running .output/server as non-root
+    architecture:
+      tool: dependency-cruiser
+      config: apps/web/.dependency-cruiser.cjs
+lanes:
+  web:
+    owns:
+    - apps/web/**
+    lint: npm --prefix apps/web run lint
+    test: npm --prefix apps/web test
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

@@ -1,0 +1,64 @@
+# .NET MAUI + ASP.NET Core — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: dotnet-maui
+name: .NET MAUI + ASP.NET Core
+tier: community
+kind: mobile
+description: .NET 10 MAUI app (iOS, Android, Windows) with MVVM Community Toolkit, ASP.NET Core 10 API.
+layers:
+  mobile:
+    framework: .NET MAUI 10 (MVVM Community Toolkit)
+  backend:
+    framework: ASP.NET Core 10 Web API
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  mobile:
+    language: csharp
+    version: '10.0'
+    framework: .NET MAUI 10 (MVVM Community Toolkit)
+    integration: xUnit view-model tests
+    e2e: Appium + Maestro
+    build: dotnet publish -f net10.0-android / net10.0-ios
+    container: 'n/a: ships through the app stores'
+  backend:
+    language: csharp
+    version: '10.0'
+    framework: ASP.NET Core 10 Web API
+    integration: WebApplicationFactory + Testcontainers
+    e2e: Playwright API tests
+    build: dotnet publish -c Release
+    container: mcr.microsoft.com/dotnet/aspnet:10.0 chiseled, non-root
+    architecture:
+      tool: NetArchTest
+      config: services/api/tests/Architecture.Tests
+lanes:
+  mobile:
+    owns:
+    - apps/mobile/**
+    lint: cd apps/mobile && dotnet format --verify-no-changes
+    test: cd apps/mobile && dotnet test
+  backend:
+    owns:
+    - services/api/**
+    lint: cd services/api && dotnet build -warnaserror
+    test: cd services/api && dotnet test --collect:"XPlat Code Coverage"
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

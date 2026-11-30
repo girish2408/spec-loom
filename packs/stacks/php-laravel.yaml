@@ -1,0 +1,69 @@
+# PHP Laravel + Vue (Inertia) — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: php-laravel
+name: PHP Laravel + Vue (Inertia)
+tier: community
+kind: backend
+description: Laravel 12 on PHP 8.4, Inertia + Vue 3 front end, queues on Redis, PostgreSQL or MySQL.
+layers:
+  backend:
+    framework: Laravel 12
+  web:
+    framework: Vue 3 + Inertia (Vite)
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: php
+    version: '8.4'
+    framework: Laravel 12
+    frameworks:
+      laravel: '12'
+    integration: PHPUnit / Pest feature tests + Testcontainers (PostgreSQL)
+    e2e: Playwright (or Laravel Dusk)
+    build: composer install --no-dev --optimize-autoloader; php artisan optimize
+    container: php:8.4-fpm-alpine + nginx-unprivileged, non-root
+    architecture:
+      tool: Pest arch tests
+      config: services/api/tests/Arch.php
+  web:
+    language: typescript
+    version: '22'
+    framework: Vue 3 + Inertia (Vite)
+    integration: Vitest + Testing Library + MSW
+    e2e: Playwright (+ axe, screenshots)
+    build: vite build
+    container: nginx-unprivileged serving the static build
+    architecture:
+      tool: dependency-cruiser
+      config: apps/web/.dependency-cruiser.cjs
+lanes:
+  backend:
+    owns:
+    - services/api/**
+    lint: cd services/api && vendor/bin/phpcs
+    test: cd services/api && vendor/bin/phpunit --coverage-text
+  web:
+    owns:
+    - apps/web/**
+    lint: npm --prefix apps/web run lint
+    test: npm --prefix apps/web test
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

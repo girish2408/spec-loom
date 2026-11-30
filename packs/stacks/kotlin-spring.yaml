@@ -1,0 +1,69 @@
+# Kotlin Spring Boot (or Ktor) + React — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: kotlin-spring
+name: Kotlin Spring Boot (or Ktor) + React
+tier: community
+kind: backend
+description: Kotlin on Spring Boot 4.1 (Ktor for small services), coroutines, React (Vite) web, PostgreSQL.
+layers:
+  backend:
+    framework: Spring Boot 4.1 with Kotlin (Ktor 3 for small services)
+  web:
+    framework: React 19 + Vite (SPA)
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: kotlin
+    version: '21'
+    framework: Spring Boot 4.1 with Kotlin (Ktor 3 for small services)
+    frameworks:
+      spring-boot: '4.1'
+    integration: Spring Boot Test + Testcontainers
+    e2e: Playwright against the running stack
+    build: ./gradlew bootJar
+    container: eclipse-temurin:21-jre / distroless java21, non-root
+    architecture:
+      tool: ArchUnit (Konsist for Ktor)
+      config: services/api/src/test/kotlin/**/ArchitectureTest.kt
+  web:
+    language: typescript
+    version: '22'
+    framework: React 19 + Vite (SPA)
+    integration: Vitest + Testing Library + MSW
+    e2e: Playwright (+ axe, screenshots)
+    build: vite build
+    container: nginx-unprivileged serving the static build
+    architecture:
+      tool: dependency-cruiser
+      config: apps/web/.dependency-cruiser.cjs
+lanes:
+  backend:
+    owns:
+    - services/api/**
+    lint: cd services/api && ./gradlew detekt
+    test: cd services/api && ./gradlew test koverVerify
+  web:
+    owns:
+    - apps/web/**
+    lint: npm --prefix apps/web run lint
+    test: npm --prefix apps/web test
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

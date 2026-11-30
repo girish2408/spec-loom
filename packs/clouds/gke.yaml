@@ -1,0 +1,16 @@
+id: gke
+name: Google Kubernetes Engine (GKE)
+description: GKE Autopilot + Cloud SQL for PostgreSQL (private IP) + Secret Manager, OpenTofu for the platform, Helm for the app.
+provider: gcp
+default_region: me-central1
+credentials: [GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT]
+cli: gcloud
+deploy: |
+  Platform with OpenTofu in infra/gke/ (or the existing cluster named in the guidelines): a VPC with private
+  subnets, GKE Autopilot (regional) with Workload Identity Federation for GKE, Artifact Registry, Cloud SQL for
+  PostgreSQL with private IP and point-in-time recovery, Secret Manager (Secret Manager add-on / CSI), Cloud Armor
+  in front of the Gateway. Then the app with Helm from deploy/helm/{slug}: Deployments with probes, requests/limits,
+  PodDisruptionBudget, HorizontalPodAutoscaler, Gateway API (or Ingress) with Google-managed TLS.
+  `helm upgrade --install --atomic --wait`. Write deploy/outputs.json with web_url, api_url, cluster and release.
+verify: "kubectl get deploy -n {slug}-{env} -o name | wc -l"
+state_backend: OpenTofu state in a GCS backend with object versioning; never locally.

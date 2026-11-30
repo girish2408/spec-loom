@@ -31,6 +31,14 @@ const AUTONOMY = [
   ["L3", "No approvals"],
 ] as const;
 
+const PORTABLE_CLOUDS = ["railway", "azure", "aws", "gcp"];
+const PRACTICE_OPTIONS: [string, string][] = [
+  ["public", "Public website (SEO, WAF)"], ["pwa", "Works offline in the browser (PWA)"], ["offline", "Offline-first mobile"],
+  ["events", "Events / messaging"], ["ai", "AI features (LLM / RAG)"], ["pii", "Personal or sensitive data"],
+  ["payments", "Payments"], ["multi-tenant", "Many customer organisations (multi-tenant)"], ["feature-flags", "Feature flags"],
+  ["gitops", "GitOps (Argo CD / Flux)"], ["chaos", "Fault-injection tests"], ["graphql", "GraphQL API"], ["grpc", "gRPC services"],
+];
+
 export default function NewProject() {
   const router = useRouter();
   const [step, setStep] = useState(1);
@@ -46,6 +54,7 @@ export default function NewProject() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [platforms, setPlatforms] = useState<string[]>(["web", "api"]);
+  const [practiceOptions, setPracticeOptions] = useState<string[]>([]);
   const [featuresText, setFeaturesText] = useState("");
   const [stack, setStack] = useState("standard");
   const [guardrails, setGuardrails] = useState("default-secure");
@@ -133,6 +142,7 @@ export default function NewProject() {
     harness,
     budget_usd: budget,
     deploy_target: deployTarget,
+    practice_options: practiceOptions,
     region: region.trim() || null,
     guidelines_text: guidelines,
     guidelines_name: guidelinesName,
@@ -435,6 +445,20 @@ export default function NewProject() {
                 </div>
               )}
             </div>
+            {door !== "change" && (
+              <div className="field">
+                <span style={{ fontWeight: 600, fontSize: "0.88rem" }}>What the product needs (turns on the matching best-practice checks)</span>
+                <div className="choices" style={{ marginTop: "0.3rem" }}>
+                  {PRACTICE_OPTIONS.map(([id, label]) => (
+                    <button key={id} className={`choice ${practiceOptions.includes(id) ? "on" : ""}`}
+                      onClick={() => toggle(practiceOptions, setPracticeOptions, id)}>
+                      {practiceOptions.includes(id) ? "☑" : "☐"} {label}
+                    </button>
+                  ))}
+                </div>
+                <small>Everything else (security, accessibility, testing, observability…) is always checked. See <a href="/practices">Best practices</a>.</small>
+              </div>
+            )}
             {deployTarget === "local" && door !== "change" && (
               <div className="field">
                 <label className="row" style={{ gap: "0.5rem", cursor: "pointer" }}>
@@ -449,7 +473,7 @@ export default function NewProject() {
                 {cloudLater && (
                   <div className="row" style={{ marginTop: "0.4rem" }}>
                     <span className="small">Candidates (none = all):</span>
-                    {meta?.clouds.filter((c) => c.id !== "local").map((c) => (
+                    {meta?.clouds.filter((c) => PORTABLE_CLOUDS.includes(c.id)).map((c) => (
                       <button
                         key={c.id}
                         className={`choice ${candidates.includes(c.id) ? "on" : ""}`}

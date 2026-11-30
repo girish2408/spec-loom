@@ -1,0 +1,66 @@
+# Rust (Axum) + React — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: rust-axum
+name: Rust (Axum) + React
+tier: community
+kind: backend
+description: Rust stable with Axum, Tokio, SQLx, React (Vite) web, PostgreSQL.
+layers:
+  backend:
+    framework: Axum + Tokio + SQLx
+  web:
+    framework: React 19 + Vite (SPA)
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: rust
+    framework: Axum + Tokio + SQLx
+    integration: cargo test + testcontainers-rs (PostgreSQL)
+    e2e: Playwright against the running stack
+    build: cargo build --release --locked
+    container: gcr.io/distroless/cc-debian12:nonroot
+    architecture:
+      tool: cargo workspace crate boundaries + cargo-deny bans
+      config: deny.toml
+  web:
+    language: typescript
+    version: '22'
+    framework: React 19 + Vite (SPA)
+    integration: Vitest + Testing Library + MSW
+    e2e: Playwright (+ axe, screenshots)
+    build: vite build
+    container: nginx-unprivileged serving the static build
+    architecture:
+      tool: dependency-cruiser
+      config: apps/web/.dependency-cruiser.cjs
+lanes:
+  backend:
+    owns:
+    - services/api/**
+    lint: cd services/api && cargo clippy --all-targets -- -D warnings
+    test: cd services/api && cargo llvm-cov --fail-under-lines 80
+  web:
+    owns:
+    - apps/web/**
+    lint: npm --prefix apps/web run lint
+    test: npm --prefix apps/web test
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md
