@@ -20,7 +20,10 @@ def multi(isolated_env, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "slt_platform")
     monkeypatch.setenv("SPECLOOM_SECRET_KEY", "worker-secret")
     with TestClient(app) as client:
-        platform = {"Authorization": "Bearer slt_platform"}
+        boot = {"Authorization": "Bearer slt_platform"}
+        exchanged = client.post("/auth/bootstrap", json={"subject": "owner@platform"}, headers=boot)
+        assert exchanged.status_code == 201, exchanged.text
+        platform = {"Authorization": f"Bearer {exchanged.json()['token']}"}
         for slug, name, budget in (("acme", "Acme Corp", None), ("globex", "Globex", 5.0)):
             res = client.post("/tenants", headers=platform, json={"slug": slug, "name": name,
                                                                    "monthly_budget_usd": budget,

@@ -7,6 +7,8 @@ done_when:
   - "Every resource of environment {{environment}} is removed from the cloud (the infra-gone gate checks this)."
   - "No resource of any other environment is touched."
   - "deploy/{{environment}}/outputs.json is {\"destroyed\": true, \"resources\": []}."
+exit_verification:
+  - "test -d deploy/{{environment}}"
 ---
 
 ## Purpose

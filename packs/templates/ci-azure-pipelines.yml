@@ -1,0 +1,28 @@
+# azure-pipelines.yml — build, test and scan on every pull request (Azure DevOps). Same checks as SpecLoom's gates.
+trigger: { branches: { include: [main] } }
+pr: { branches: { include: ["*"] } }
+pool: { vmImage: ubuntu-latest }
+stages:
+  - stage: build
+    jobs:
+      - job: test
+        steps:
+          - checkout: self
+          - script: <install + lint + test for each lane, e.g. npm ci && npm test --prefix apps/web>
+            displayName: Lint and test
+      - job: security
+        steps:
+          - checkout: self
+            fetchDepth: 0
+          - script: |
+              docker run --rm -v "$(Build.SourcesDirectory):/src" semgrep/semgrep semgrep scan --config p/owasp-top-ten --config p/cwe-top-25 --error /src
+              docker run --rm -v "$(Build.SourcesDirectory):/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 detect --source /repo --redact
+              docker run --rm -v "$(Build.SourcesDirectory):/src" -w /src aquasec/trivy:0.69.3 fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
+            displayName: SAST, secrets, dependencies
+  - stage: deploy
+    dependsOn: build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: staging
+        environment: <product>-staging   # approvals and checks are configured on the environment
+        strategy: { runOnce: { deploy: { steps: [ { script: "<helm upgrade --install --atomic --wait …>" } ] } } }

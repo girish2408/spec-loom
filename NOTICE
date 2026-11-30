@@ -1,0 +1,10 @@
+SpecLoom
+Copyright 2026 Girish Watwani and SpecLoom contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It bundles or downloads third-party open-source software, each under its own licence, including:
+FastAPI, SQLAlchemy, Pydantic, Next.js, React, Semgrep, Bandit, gitleaks, Trivy, OSV-Scanner, Syft, hadolint,
+Checkov and OWASP ZAP. The release SBOM (spec-loom-<version>.cdx.json) lists every component and licence.
+
+"SpecLoom" is a name used by the project; the licence does not grant trademark rights (Apache 2.0, section 6).

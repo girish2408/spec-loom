@@ -31,6 +31,8 @@ jobs:
           echo "pyproject=$py __init__=$init npm=$npm tag=${GITHUB_REF_NAME}"
           test "$py" = "$init" && test "$py" = "$npm"
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then test "v$py" = "${GITHUB_REF_NAME}"; fi
+          # Changelog rule (docs/releasing.md): every release has its own section
+          grep -q "^## \[$py\]" CHANGELOG.md || { echo "CHANGELOG.md has no '## [$py]' section"; exit 1; }
           echo "version=$py" >> "$GITHUB_OUTPUT"
 
   images:
@@ -39,6 +41,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write       # keyless signing (Sigstore) and provenance attestations
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v4
@@ -49,7 +53,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - id: app
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -57,7 +63,8 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/spec-loom:${{ needs.versions.outputs.version }}
             ghcr.io/${{ github.repository_owner }}/spec-loom:latest
-      - uses: docker/build-push-action@v7
+      - id: sandbox
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: apps/sandbox
           platforms: linux/amd64,linux/arm64
@@ -65,6 +72,18 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/spec-loom-sandbox:${{ needs.versions.outputs.version }}
             ghcr.io/${{ github.repository_owner }}/spec-loom-sandbox:latest
+      - name: Sign both images (keyless, Sigstore) — verify with `cosign verify` (docs/releasing.md)
+        if: github.event_name == 'push'
+        env:
+          APP: ghcr.io/${{ github.repository_owner }}/spec-loom@${{ steps.app.outputs.digest }}
+          SANDBOX: ghcr.io/${{ github.repository_owner }}/spec-loom-sandbox@${{ steps.sandbox.outputs.digest }}
+        run: cosign sign --yes "$APP" && cosign sign --yes "$SANDBOX"
+      - uses: actions/attest-build-provenance@v2
+        if: github.event_name == 'push'
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/spec-loom
+          subject-digest: ${{ steps.app.outputs.digest }}
+          push-to-registry: true
       - name: SBOM for the release image (CycloneDX, attached to the GitHub release)
         if: github.event_name == 'push'
         uses: anchore/sbom-action@v0
@@ -92,10 +111,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: pip install build && scripts/build_python_package.sh
+      - uses: actions/attest-build-provenance@v2
+        if: github.event_name == 'push'
+        with: { subject-path: "apps/api/dist/*" }
       - uses: pypa/gh-action-pypi-publish@release/v1
         if: github.event_name == 'push'
         with:
           packages-dir: apps/api/dist
+          attestations: true   # PEP 740 signed attestations, verifiable on PyPI
       - uses: actions/upload-artifact@v4
         with: { name: python-dist, path: apps/api/dist }
 

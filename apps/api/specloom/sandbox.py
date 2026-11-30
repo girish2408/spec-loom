@@ -47,6 +47,15 @@ def scoped_env(names: list[str], tenant: str = "default") -> dict[str, str]:
     them. Platform keys are used for a tenant only with SPECLOOM_TENANT_KEY_FALLBACK=1."""
     env: dict[str, str] = {}
     own: dict[str, str] = {}
+    admin = [n for n in names if n.startswith("ADMIN_")]
+    if admin:  # the admin identity (granted per task by a ledger Decision): ADMIN_X is exported as X
+        from . import secrets_store
+
+        for name in admin:
+            value = (secrets_store.get(name, tenant) if tenant != "default" else None) or os.environ.get(name)
+            if value:
+                env[name.removeprefix("ADMIN_")] = value
+        names = [n for n in names if not n.startswith("ADMIN_")]
     if tenant != "default":
         from . import secrets_store
 
@@ -57,7 +66,7 @@ def scoped_env(names: list[str], tenant: str = "default") -> dict[str, str]:
                     own[name] = value
                     break
         if os.environ.get("SPECLOOM_TENANT_KEY_FALLBACK") != "1":
-            return own
+            return {**own, **env}
     for name in names:
         value = own.get(name) or os.environ.get(f"DEPLOY_{name}") or os.environ.get(name)
         if value:

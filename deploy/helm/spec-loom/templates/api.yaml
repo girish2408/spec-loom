@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "specloom.name" . }}-api
+  labels: {{- include "specloom.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api } }
+  template:
+    metadata:
+      labels: {{- include "specloom.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+      annotations: { checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }} }
+    spec:
+      serviceAccountName: {{ include "specloom.name" . }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway,
+            labelSelector: { matchLabels: { app.kubernetes.io/component: api } } }
+      containers:
+        - name: api
+          image: {{ include "specloom.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{ name: http, containerPort: 8000 }]
+          env:
+            - { name: SPECLOOM_WORKSPACE, value: /workspace }
+            - { name: SPECLOOM_SECRETS_BACKEND, value: {{ .Values.secretsBackend | quote }} }
+          envFrom:
+            - configMapRef: { name: {{ include "specloom.name" . }}-config }
+            - secretRef: { name: {{ .Values.existingSecret }} }   # never the worker Secret: the API cannot decrypt keys
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          readinessProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 20, failureThreshold: 6 }
+          volumeMounts:
+            - { name: workspace, mountPath: /workspace }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: workspace, persistentVolumeClaim: { claimName: {{ include "specloom.name" . }}-workspace } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "specloom.name" . }}-api
+  labels: {{- include "specloom.labels" . | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: {{ include "specloom.name" . }}-api }
+spec:
+  minAvailable: {{ .Values.api.pdb.minAvailable }}
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api } }

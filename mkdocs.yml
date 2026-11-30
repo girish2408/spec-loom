@@ -1,0 +1,47 @@
+site_name: SpecLoom
+site_description: Spec-driven, governed delivery of software by AI agents — self-hosted, cloud-agnostic, any harness.
+repo_url: https://github.com/girish2408/spec-loom
+edit_uri: edit/main/docs/
+copyright: Apache-2.0
+theme:
+  name: material
+  features: [navigation.sections, navigation.top, search.suggest, content.code.copy]
+  palette:
+    - scheme: default
+      primary: indigo
+      toggle: { icon: material/brightness-7, name: Dark mode }
+    - scheme: slate
+      primary: indigo
+      toggle: { icon: material/brightness-4, name: Light mode }
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences
+  - pymdownx.details
+nav:
+  - Home: index.md
+  - Quick start: guide/quickstart.md
+  - Architecture: guide/architecture.md
+  - Admin guide: guide/admin.md
+  - Playbook authoring: guide/playbooks.md
+  - API reference: guide/api.md
+  - Specifications:
+      - Constitution: specs/constitution.md
+      - Product spec: specs/product-spec.md
+      - Architecture spec: specs/architecture.md
+      - Enterprise: specs/enterprise.md
+      - Governance: specs/governance.md
+      - Portability: specs/portability.md
+      - Evolution: specs/evolution.md
+      - Existing repos: specs/repos.md
+      - Integrations: specs/integrations.md
+      - Trust in output: specs/trust.md
+      - Delivery leaders: specs/delivery.md
+  - Releasing: releasing.md
+  - Versioning: versioning.md
+  - Framework changelog: framework-changelog.md
+not_in_nav: |
+  images/
+validation:
+  links: { not_found: warn }

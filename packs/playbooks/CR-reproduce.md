@@ -7,6 +7,8 @@ done_when:
   - A regression test in tests/regression/ fails on the current code for exactly the reported reason.
   - The test name and a comment quote the bug report and the story (US-..) it breaks.
   - The test is deterministic — it fails every time, not sometimes.
+exit_verification:
+  - "test -n \"$(ls tests/regression 2>/dev/null)\""
 ---
 
 ## Purpose

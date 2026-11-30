@@ -1,0 +1,55 @@
+name: Harness parity
+
+# The same benchmark ideas on every harness; fails if one harness is clearly worse than the best (benchmarks/run.py parity).
+on:
+  workflow_dispatch:
+    inputs:
+      limit: { description: "number of ideas (max 20)", default: "3", required: true }
+  schedule:
+    - cron: "17 3 * * 1"   # weekly, Monday 03:17 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: [claude_code, codex, generic]
+    runs-on: ubuntu-latest
+    timeout-minutes: 600
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start SpecLoom
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SPECLOOM_WORKSPACE_HOST: ${{ runner.temp }}/projects
+          SPECLOOM_SOURCES_HOST: ${{ runner.temp }}/sources
+        run: |
+          mkdir -p "$SPECLOOM_WORKSPACE_HOST" "$SPECLOOM_SOURCES_HOST"
+          printf 'ANTHROPIC_API_KEY=%s\nOPENAI_API_KEY=%s\n' "$ANTHROPIC_API_KEY" "$OPENAI_API_KEY" > .env
+          docker compose up -d --build --wait db api worker
+      - run: pip install httpx pyyaml
+      - name: Benchmark ${{ matrix.harness }}
+        env:
+          HARNESS: ${{ matrix.harness }}
+          LIMIT: ${{ inputs.limit || '3' }}
+        run: |
+          case "$LIMIT" in *[!0-9]*|"") echo "bad limit"; exit 1;; esac
+          python benchmarks/run.py --harness "$HARNESS" --limit "$LIMIT" --approve --out "results-$HARNESS" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parity-${{ matrix.harness }}
+          path: results-${{ matrix.harness }}/benchmark-*.json
+
+  compare:
+    needs: run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: parity-*, path: parity, merge-multiple: true }
+      - run: pip install httpx pyyaml
+      - run: python benchmarks/run.py parity parity/*.json | tee -a "$GITHUB_STEP_SUMMARY"

@@ -10,6 +10,8 @@ done_when:
   - The URLs answer within the time the live-health gate allows; `/health` returns 200.
   - README.md says how to redeploy, roll back and destroy this environment.
   - Every image shipped was scanned with Trivy (no unfixed high or critical) and has an SBOM in deploy/{{environment}}/.
+exit_verification:
+  - "test -s deploy/{{environment}}/outputs.json"
 ---
 
 ## Purpose

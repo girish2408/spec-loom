@@ -1,0 +1,16 @@
+id: eks
+name: Amazon EKS
+description: EKS + RDS PostgreSQL + Secrets Manager (External Secrets), Terraform for the platform, Helm for the app.
+provider: aws
+default_region: me-central-1
+credentials: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION]
+cli: aws
+deploy: |
+  Platform with Terraform in infra/eks/ (or the existing cluster named in the guidelines): VPC with private subnets,
+  EKS with managed node groups and IRSA (or Pod Identity), ECR repositories, RDS PostgreSQL in private subnets,
+  Secrets Manager with the External Secrets operator, AWS Load Balancer Controller, CloudWatch Container Insights.
+  Then the app with Helm from deploy/helm/{slug}: Deployment + Service per service, Ingress (ALB) with TLS from ACM,
+  requests/limits, probes, a PodDisruptionBudget and a HorizontalPodAutoscaler. `helm upgrade --install --atomic
+  --wait`. Write deploy/outputs.json with web_url, api_url, the cluster ARN and the Helm release name.
+verify: "kubectl get deploy -n {slug}-{env} -o name | wc -l"
+state_backend: Terraform state in an S3 backend with DynamoDB locking; never locally.

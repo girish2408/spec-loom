@@ -284,6 +284,33 @@ def decide(proposal_id: int, tenant: str, status: str, actor: str, note: str | N
         return _dict(row)
 
 
+def raise_proposal(run_id: int, escalation: str) -> None:
+    """A retro escalation becomes a framework proposal (deduplicated by its first words)."""
+    import hashlib
+
+    from .tenancy import run_tenant
+
+    tenant = run_tenant(run_id) or "default"
+    head = " ".join(escalation.split()[:4])
+    signature = "retro:" + hashlib.sha256(head.encode()).hexdigest()[:16]
+    stamp = datetime.now(UTC)
+    with session_scope() as s:
+        row = s.scalar(select(FrameworkProposal).where(FrameworkProposal.tenant == tenant,
+                                                       FrameworkProposal.signature == signature))
+        if row is None:
+            s.add(FrameworkProposal(tenant=tenant, signature=signature, kind="retro", title=escalation[:300],
+                                    rationale=f"Raised by the retro of run {run_id}: {escalation}",
+                                    change="Decide: change the playbook or estimate, change the Org Profile, or "
+                                           "accept and record a Decision in the ledger.",
+                                    targets=[], evidence={"runs": [run_id]}, weight=1.0, created_at=stamp,
+                                    updated_at=stamp))
+        elif row.status == "open":
+            runs = list((row.evidence or {}).get("runs", []))
+            row.evidence = {**(row.evidence or {}), "runs": sorted(set(runs + [run_id]))}
+            row.weight = float(len(row.evidence["runs"]))
+            row.updated_at = stamp
+
+
 def changes_markdown(tenant: str = "default") -> str:
     """Accepted proposals as a changelog entry + pull-request description."""
     accepted = proposals(tenant, "accepted")

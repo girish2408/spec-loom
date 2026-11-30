@@ -21,6 +21,9 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SPECLOOM_SOURCES", str(sources))
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
     monkeypatch.setenv("SPECLOOM_SIM_FAST", "1")
+    monkeypatch.setenv("SPECLOOM_AUTH", "none")  # tests that check auth switch to token mode themselves
+    monkeypatch.setenv("SPECLOOM_ALLOW_NO_AUTH", "1")
+    monkeypatch.setenv("SPECLOOM_RATE_LIMIT", "off")
     from specloom.config import get_settings
 
     get_settings.cache_clear()

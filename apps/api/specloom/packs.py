@@ -80,9 +80,19 @@ def list_org_profiles() -> list[dict[str, Any]]:
     return [_load_yaml(p) for p in sorted((_packs_dir() / "org-profiles").glob("*.yaml"))]
 
 
-def get_org_profile(profile_id: str) -> dict[str, Any]:
+def get_org_profile(profile_id: str, _seen: set[str] | None = None) -> dict[str, Any]:
+    """A profile may `extends:` another (per-client profiles on top of the company default); child values win."""
+    seen = _seen or set()
+    if profile_id in seen:
+        raise PackError(f"Org profile inheritance cycle at {profile_id}")
+    seen.add(profile_id)
     for profile in list_org_profiles():
         if profile.get("id") == profile_id:
+            parent_id = profile.get("extends")
+            if parent_id:
+                merged = _deep_merge(get_org_profile(str(parent_id), seen), profile)
+                merged.pop("extends", None)
+                return merged
             return profile
     raise PackError(f"Unknown org profile: {profile_id}")
 

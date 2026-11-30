@@ -1,0 +1,42 @@
+{{- if .Values.backup.enabled }}
+# Logical backup (pg_dump, custom format) kept on a PVC; restore: see docs/guide/admin.md "Backup and restore".
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: {{ include "specloom.name" . }}-backup }
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext: { runAsNonRoot: true, runAsUser: 70, fsGroup: 70 }
+          containers:
+            - name: pg-dump
+              image: {{ .Values.backup.image }}
+              envFrom: [{ secretRef: { name: {{ .Values.existingSecret }} } }]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  url="$(echo "$DATABASE_URL" | sed 's/+psycopg//')"
+                  file="/backups/specloom-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  pg_dump --format=custom --no-owner "$url" > "$file"
+                  pg_restore --list "$file" > /dev/null   # verify the archive is readable
+                  ls -1t /backups/specloom-*.dump | tail -n +{{ add .Values.backup.keep 1 }} | xargs -r rm -f
+              volumeMounts: [{ name: backups, mountPath: /backups }]
+          volumes:
+            - { name: backups, persistentVolumeClaim: { claimName: {{ include "specloom.name" . }}-backups } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: {{ include "specloom.name" . }}-backups, annotations: { helm.sh/resource-policy: keep } }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: {{ .Values.backup.pvc.size }} } }
+{{- end }}

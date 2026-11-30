@@ -45,11 +45,27 @@ security:
       hadolint: { fail_on: error }        # Dockerfiles
     supply_chain:             # what ships, and under which licences
       sbom: cyclonedx         # docs/security/sbom.cdx.json (syft)
+      ip_check: { fail_on: high, owners: [] }   # copyleft licence text / third-party copyright notices in generated code
       licenses_denied: [AGPL-3.0, AGPL-3.0-only, AGPL-3.0-or-later, GPL-3.0, GPL-3.0-only, GPL-3.0-or-later,
                         SSPL-1.0, BUSL-1.1, Commons-Clause]
     dast:                     # attack the running app (banks: Burp Suite Enterprise, Invicti)
       zap-baseline: { fail_on: high }     # first environment, after it is live
     api: [schemathesis]       # contract fuzzing against the live API (contract gate)
+    # Commercial tools plug in here. Each runs in the sandbox with only the keys it lists; its exit code decides,
+    # and an optional SARIF file adds the findings to docs/security/code-analysis.md. Examples:
+    #   - name: snyk
+    #     category: sca
+    #     run: "snyk test --all-projects --severity-threshold=high --sarif-file-output=docs/security/sarif/snyk.sarif"
+    #     sarif: docs/security/sarif/snyk.sarif
+    #     env: [SNYK_TOKEN]
+    #   - name: checkmarx
+    #     category: sast
+    #     run: "cx scan create --project-name {product} -s . --branch main --scan-types sast --report-format sarif --output-path docs/security/sarif --threshold 'sast-high=1'"
+    #     sarif: docs/security/sarif/cx_result.sarif
+    #     env: [CX_BASE_URI, CX_CLIENT_ID, CX_CLIENT_SECRET, CX_TENANT]
+    # SonarQube is native (no custom entry): under sast add
+    #   sonarqube: { project_key: my-app, url_env: SONAR_HOST_URL, token_env: SONAR_TOKEN }   # runs sonar-scanner and waits for the quality gate
+    #   sonarqube: { mode: gate_only, project_key: my-app, branch: main }                       # your CI scans; SpecLoom reads the gate
     custom: []                # e.g. { name: checkmarx, run: "cx scan create ...", env: [CX_APIKEY], category: sast }
 cost:
   project_budget_usd: 200
@@ -59,3 +75,32 @@ provisioning:
 steering:
   - steering/security.md
   - steering/coding.md
+
+# Commands agents may never run, even inside their sandbox (enforced by the harness, e.g. Claude Code
+# --disallowedTools). The sandbox itself already has no host Docker socket and only the keys a task needs.
+sandbox_guard:
+  deny:
+    - "Bash(git push:*)"
+    - "Bash(git commit:*)"
+    - "Bash(git rebase:*)"
+    - "Bash(git reset --hard:*)"
+    - "Bash(git config:*)"
+    - "Bash(sudo:*)"
+    - "Bash(su:*)"
+    - "Bash(rm -rf /:*)"
+    - "Bash(chmod 777:*)"
+    - "Bash(kubectl delete:*)"
+    - "Bash(terraform destroy:*)"
+    - "Bash(tofu destroy:*)"
+    - "Bash(terraform apply:*)"
+    - "Bash(tofu apply:*)"
+    - "Bash(printenv:*)"
+    - "Bash(env)"
+    - "Read(./.env)"
+    - "Read(./**/.env)"
+    - "Read(~/.ssh/**)"
+  # only tasks without deploy access (everything except T17 / OP-*) are denied the container runtime
+  deny_without_deploy_access:
+    - "Bash(docker:*)"
+    - "Bash(podman:*)"
+

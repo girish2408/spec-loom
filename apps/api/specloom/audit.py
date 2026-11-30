@@ -55,7 +55,10 @@ def entries(limit: int = 500, tenant: str | None = None) -> list[dict[str, Any]]
 def verify() -> dict[str, Any]:
     with session_scope() as s:
         rows = list(s.scalars(select(AuditEntry).order_by(AuditEntry.id)))
-        prev = GENESIS
+        from .models import AuditCheckpoint
+
+        checkpoint = s.scalar(select(AuditCheckpoint).order_by(AuditCheckpoint.id.desc()).limit(1))
+        prev = checkpoint.last_hash if checkpoint else GENESIS  # older entries were exported, then removed
         for r in rows:
             expected = _digest(prev, r.actor, r.action, r.target, r.details or {}, _ts(r.ts))
             if r.prev_hash != prev or r.hash != expected:

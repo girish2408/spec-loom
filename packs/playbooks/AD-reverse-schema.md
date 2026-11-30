@@ -7,6 +7,8 @@ done_when:
   - schema.sql reproduces the current tables, keys and constraints exactly.
   - Missing keys, indexes or constraints are listed as comments marked `-- GAP:`.
   - Sensitive columns are commented with their classification.
+exit_verification:
+  - "test -s docs/spec/contracts/schema.sql"
 ---
 
 ## Purpose

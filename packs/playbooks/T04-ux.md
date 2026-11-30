@@ -12,6 +12,9 @@ done_when:
   - The screen inventory gives each screen an id (S01…), platform(s), purpose and the stories it serves.
   - Empty, loading, error and offline states are designed for every screen that shows data.
   - Accessibility notes meet the Org Profile standard (default WCAG 2.1 AA).
+exit_verification:
+  - "test -s docs/spec/ux.md"
+  - "grep -q '^## Flows' docs/spec/ux.md"
 ---
 
 ## Purpose

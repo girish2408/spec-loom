@@ -63,6 +63,13 @@ async def _spec_consistency(ctx: GateContext, emit: Emit) -> GateResult:
         uncovered = [f for f in features if f.lower()[:24] not in text]
         if uncovered:
             return GateResult(False, f"PRD does not cover: {', '.join(uncovered)}")
+    challenge = ctx.product_dir / SPEC / "adr-challenge.md"
+    if challenge.exists():
+        broken = re.findall(r"^\s*[-*]?\s*\**holds\**\s*:\s*\**\s*no\b[^\n]*",
+                            challenge.read_text("utf-8", errors="replace"), re.I | re.M)
+        if broken:
+            return GateResult(False, "The adversarial review found decisions that do not hold — revise the ADRs or "
+                                     "answer each challenge in the ADR:\n" + "\n".join(f"- {b}" for b in broken[:10]))
     await emit("info", "All required spec files present and consistent")
     return GateResult(True, "Spec consistent")
 
@@ -108,7 +115,7 @@ async def _test_suite(ctx: GateContext, emit: Emit) -> GateResult:
 
 
 def _scan(root: Path, rules: list[dict], exclude: list[str]) -> list[str]:
-    compiled = [(r["id"], re.compile(r["pattern"])) for r in rules]
+    compiled = [(r["id"], re.compile(r["pattern"]), list(r.get("files") or [])) for r in rules]
     findings: list[str] = []
     for path in root.rglob("*"):
         if not path.is_file() or ".git" in path.parts:
@@ -122,7 +129,9 @@ def _scan(root: Path, rules: list[dict], exclude: list[str]) -> list[str]:
             text = path.read_text("utf-8", errors="ignore")
         except OSError:
             continue
-        for rule_id, regex in compiled:
+        for rule_id, regex, only in compiled:
+            if only and not any(fnmatch.fnmatch(rel, f) or fnmatch.fnmatch(path.name, f) for f in only):
+                continue  # rule applies to some file types only (e.g. *.tf, *.bicep)
             if regex.search(text):
                 findings.append(f"{rule_id}: {rel}")
     return findings
@@ -695,6 +704,153 @@ async def _sh(cmd: str, cwd: Path, timeout: int = 1800, env_names: list[str] | N
                                    docker=docker_access() if docker else None, tenant=tenant)
 
 
+async def _goal_coverage(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import goal_coverage
+
+    ok, summary = await asyncio.to_thread(goal_coverage, ctx.product_dir, ctx.run_id)
+    await emit("info" if ok else "error", summary)
+    return GateResult(ok, summary)
+
+
+async def _test_integrity(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import run_base, test_integrity
+
+    base = await asyncio.to_thread(run_base, ctx.run_id)
+    if not base:
+        return GateResult(True, "No starting commit recorded for this run: nothing to compare against")
+    ok, problems = await asyncio.to_thread(test_integrity, ctx.product_dir, base, ctx.branch or "HEAD",
+                                           ctx.params.get("allowed_deletions", []))
+    for p in problems[:20]:
+        await emit("error", p)
+    if ok:
+        return GateResult(True, f"Tests intact since {base[:10]}: none deleted or skipped, coverage not lower")
+    return GateResult(False, "Tests were weakened instead of the code being fixed:\n" +
+                      "\n".join(f"- {p}" for p in problems[:30]) +
+                      "\nRestore the tests and fix the code. A deliberate removal needs a CR.")
+
+
+async def _anti_regression(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import REGRESSION_FILE, load_checklist
+
+    checks, errors = await asyncio.to_thread(load_checklist, ctx.product_dir)
+    if errors:
+        return GateResult(False, f"{REGRESSION_FILE}: " + "; ".join(errors))
+    if not checks:
+        return GateResult(True, f"No entries in {REGRESSION_FILE} yet")
+    if ctx.simulated:
+        return GateResult(True, f"{len(checks)} regression check(s) listed (not executed in a simulated run)")
+    failed = []
+    for item in checks:
+        await emit("info", f"$ {item['id']}: {item['run']}")
+        code, out = await _sh(str(item["run"]), ctx.product_dir, timeout=int(item.get("timeout", 600)),
+                              label=f"regression {item['id']}", tenant=ctx.tenant)
+        if code != 0:
+            failed.append(f"{item['id']} ({item['why']}): exit {code}\n{out[-600:]}")
+    if failed:
+        return GateResult(False, "Known problems came back:\n" + "\n".join(f"- {f}" for f in failed))
+    return GateResult(True, f"All {len(checks)} regression checks pass")
+
+
+async def _ledger_lint(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import ledger_lint
+
+    problems = await asyncio.to_thread(ledger_lint, ctx.product_dir)
+    if problems:
+        return GateResult(False, "Ledger problems:\n" + "\n".join(f"- {p}" for p in problems[:30]))
+    return GateResult(True, "Ledger is append-only, hash-chained and complete")
+
+
+async def _delta_spec(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import delta_spec
+
+    rel = str(ctx.params.get("delta", ""))
+    if ctx.simulated and not (ctx.product_dir / rel).exists():
+        return GateResult(True, "Simulated run: delta spec format not checked")
+    problems = await asyncio.to_thread(delta_spec, ctx.product_dir, rel)
+    if problems:
+        return GateResult(False, f"{rel}: " + "; ".join(problems))
+    return GateResult(True, f"{rel} lists ADDED / MODIFIED / REMOVED against the baseline")
+
+
+async def _impact_owners(ctx: GateContext, emit: Emit) -> GateResult:
+    """CODEOWNERS: who must review the paths this change touches (written next to the impact analysis)."""
+    from .. import repos
+
+    rules = await asyncio.to_thread(repos.codeowners, ctx.product_dir)
+    impact = ctx.product_dir / str(ctx.params.get("impact", ""))
+    if not rules:
+        return GateResult(True, "No CODEOWNERS file: no extra reviewers required")
+    text = impact.read_text("utf-8", errors="replace") if impact.is_file() else ""
+    paths = sorted(set(re.findall(r"`?([\w./-]+/[\w.-]+\.[a-zA-Z0-9]+)`?", text)))
+    owners = repos.owners_for(rules, paths)
+    out = ctx.product_dir / str(ctx.params.get("out", "docs/spec/changes/owners.md"))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# Code owners for this change", "", "From CODEOWNERS (last matching rule wins). These people review the "
+             "pull request.", ""]
+    lines += [f"- **{o}**: " + ", ".join(f"`{p}`" for p in ps[:12]) for o, ps in sorted(owners.items())]
+    out.write_text("\n".join(lines or ["- none"]) + "\n", encoding="utf-8")
+    await _commit_reports(ctx.product_dir, [str(ctx.params.get("out"))], "governance: code owners for the change")
+    if not paths:
+        return GateResult(True, "The impact analysis lists no file paths; owners could not be derived")
+    return GateResult(True, f"{len(paths)} impacted path(s); reviewers: {', '.join(sorted(owners)) or 'none matched'}")
+
+
+async def _pull_request(ctx: GateContext, emit: Emit) -> GateResult:
+    """Hand the change over as a pull request on the repository's own host (GitHub, GitLab, Azure Repos)."""
+    from .. import githost
+
+    title = str(ctx.params.get("pr_title") or "SpecLoom change")
+    spec = ctx.product_dir / SPEC
+    parts = [f"Delivered by SpecLoom ({ctx.params.get('cr', '')}).", ""]
+    for name in ("changes", "reviews"):
+        folder = spec / name
+        for f in sorted(folder.glob("*.md"))[:6] if folder.exists() else []:
+            parts.append(f"- `{f.relative_to(ctx.product_dir).as_posix()}`")
+    parts += ["", "Gates passed: tests, security scan, test integrity, anti-regression. Evidence is in docs/spec/ and "
+              "docs/security/ on this branch."]
+    body = "\n".join(parts)
+    note = ctx.product_dir / "docs" / "governance" / "pull-request.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    remote = await asyncio.to_thread(githost.origin, ctx.product_dir)
+    if ctx.simulated or remote is None:
+        note.write_text(f"# {title}\n\n{body}\n\nBranch: `{ctx.branch}`\n", encoding="utf-8")
+        await _commit_reports(ctx.product_dir, ["docs/governance/pull-request.md"], "governance: pull request text")
+        why = "simulated run" if ctx.simulated else "no https/ssh origin remote"
+        return GateResult(True, f"Pull request prepared in docs/governance/pull-request.md ({why}; not pushed)")
+    if not ctx.branch:
+        return GateResult(False, "No work branch to open a pull request from")
+    base = await asyncio.to_thread(githost.default_branch, ctx.product_dir)
+    try:
+        url = await asyncio.to_thread(githost.open_pull_request, ctx.product_dir, remote, ctx.branch, base, title,
+                                      body, ctx.tenant)
+    except githost.HostError as exc:
+        return GateResult(False, f"Could not open the pull request: {exc}")
+    await emit("info", f"Pull request: {url}")
+    return GateResult(True, f"Pull request opened: {url}")
+
+
+async def _cross_contracts(ctx: GateContext, emit: Emit) -> GateResult:
+    """Multi-repo programme: this repo's contract change must not break any consumer in other repos."""
+    from .. import githost, programmes
+
+    name = str(ctx.params.get("programme", ""))
+    try:
+        manifest = await asyncio.to_thread(programmes.load, name)
+    except programmes.ProgrammeError as exc:
+        return GateResult(False, str(exc))
+    contracts = await asyncio.to_thread(programmes.contracts_on_disk, name)
+    origin = await asyncio.to_thread(githost.origin, ctx.product_dir)
+    me = next((r for r in manifest.get("repos") or [] if origin and r["url"].rstrip("/").removesuffix(".git") ==
+               origin.rstrip("/").removesuffix(".git")), None)
+    if me and me.get("contract") and (ctx.product_dir / me["contract"]).is_file():
+        contracts[me["name"]] = (ctx.product_dir / me["contract"]).read_text("utf-8", errors="replace")
+    problems = programmes.check(manifest, contracts)
+    if problems:
+        return GateResult(False, "This change breaks other repositories in the programme:\n"
+                          + "\n".join(f"- {p}" for p in problems[:30]))
+    return GateResult(True, f"All cross-repo contracts in programme '{name}' still hold")
+
+
 _GATES = {
     "spec_consistency": _spec_consistency,
     "contract_freeze": _contract_freeze,
@@ -718,4 +874,12 @@ _GATES = {
     "baseline_intact": _baseline_intact,
     "portability": _portability,
     "dast": _dast,
+    "goal_coverage": _goal_coverage,
+    "test_integrity": _test_integrity,
+    "anti_regression": _anti_regression,
+    "ledger_lint": _ledger_lint,
+    "delta_spec": _delta_spec,
+    "impact_owners": _impact_owners,
+    "pull_request": _pull_request,
+    "cross_contracts": _cross_contracts,
 }

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 Door = Literal["new", "change", "adopt"]
 Platform = Literal["web", "ios", "android", "api", "desktop"]
 Autonomy = Literal["L0", "L1", "L2", "L3"]
-DeployTarget = Literal["local", "railway", "azure", "aws", "gcp"]
+DeployTarget = Literal["local", "railway", "azure", "aws", "gcp", "aks", "eks"]
 Cloud = Literal["railway", "azure", "aws", "gcp"]
 
 _GIT_URL = re.compile(r"^(https://|git@)[\w.@:/\-~]+(\.git)?/?$")
@@ -41,13 +41,21 @@ class Intake(BaseModel):
 
     # Door B — change request
     target_product: str | None = None  # product folder name inside the workspace, or a Git URL
-    change_type: Literal["bug", "feature", "replatform"] | None = None  # replatform = move to the chosen cloud
+    change_type: Literal["bug", "feature", "replatform", "modernize"] | None = None  # replatform = move cloud
+    modernize_to: Literal["java21", "angular", "dotnet8"] | None = None  # modernisation playbook (change_type)
+    deliver_as: Literal["merge", "pull_request"] | None = None  # default: pull request for a Git URL target
+    programme: str | None = Field(default=None, max_length=80, pattern=r"^[a-z0-9-]+$")  # multi-repo programme
+    # things another team must provide before release (waits.py): [{ask_id, title, owner, asks: [{id, ask, check}]}]
+    external_dependencies: list[dict] = Field(default_factory=list, max_length=20)
+    human_lanes: list[str] = Field(default_factory=list)  # lanes built by people, not agents (hybrid delivery)
+    cost_center: str | None = Field(default=None, max_length=60)  # chargeback (GET /chargeback)
     affected_lanes: list[str] = Field(default_factory=list)
     cr_ref: str | None = Field(default=None, pattern=r"^CR-\d{3,}$")  # a raised change request this run delivers
 
     # Door C — adopt existing app
     source_path: str | None = None  # folder name under the sources root
     source_git_url: str | None = None
+    adopt_mode: Literal["migrate", "in_place"] = "migrate"  # in_place: reverse-spec + characterize, no rebuild
 
     @field_validator("features")
     @classmethod

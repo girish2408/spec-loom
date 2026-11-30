@@ -33,3 +33,14 @@ def test_scorecard_and_regression_check():
     problems = bench.compare(summary, baseline)
     assert any("delivery_rate" in p for p in problems) and any("median_cost_usd" in p for p in problems)
     assert bench.compare(baseline, baseline) == []
+
+
+def test_harness_parity_flags_a_lagging_harness():
+    spec = importlib.util.spec_from_file_location("bench_parity", BENCH)
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+    rec = lambda h, d, g: {"meta": {"harness": h}, "summary": {"delivery_rate": d, "first_time_gate_pass_rate": g}}  # noqa: E731
+    ok = bench.parity([rec("claude_code", 0.9, 0.8), rec("codex", 0.85, 0.75)])
+    assert ok["problems"] == [] and "claude_code" in ok["markdown"]
+    bad = bench.parity([rec("claude_code", 0.9, 0.8), rec("generic", 0.6, 0.8)])
+    assert len(bad["problems"]) == 1 and "generic" in bad["problems"][0]

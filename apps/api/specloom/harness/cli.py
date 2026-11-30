@@ -29,6 +29,15 @@ def _cli_available(cli: str) -> bool:
     return get_sandbox().mode == "docker" or shutil.which(cli) is not None
 
 
+def guard_rules(task: TaskEnvelope) -> list[str]:
+    """Sandbox guard policy from the guardrail pack (sandbox_guard): commands an agent may never run."""
+    guard = (task.guardrails or {}).get("sandbox_guard") or {}
+    rules = list(guard.get("deny") or [])
+    if not getattr(task, "docker_access", None):
+        rules += list(guard.get("deny_without_deploy_access") or [])
+    return [str(r) for r in rules]
+
+
 class ClaudeCodeHarness:
     id = "claude_code"
     label = "Claude Code (headless)"
@@ -58,10 +67,12 @@ class ClaudeCodeHarness:
             "--allowedTools", "Read,Write,Edit,MultiEdit,Glob,Grep,Bash,TodoWrite",
             "--max-turns", os.environ.get("CLAUDE_MAX_TURNS", "60"),
         ]
-        if model := self._model(task.tier):
+        if model := (task.params or {}).get("model_pin") or self._model(task.tier):  # pinned model wins
             argv += ["--model", model]
         for v in visible:
             argv += ["--add-dir", v]
+        if denied := guard_rules(task):
+            argv += ["--disallowedTools", ",".join(denied)]
         state: dict[str, Any] = {"cost": 0.0, "result": "", "is_error": False}
 
         async def on_line(line: str) -> None:
@@ -126,7 +137,8 @@ class CodexHarness:
         visible = [sandbox.visible(Path(p), workdir, mounts) for p in task.extra_dirs]
         argv = ["codex", "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check",
                 "--cd", sandbox.visible(workdir, workdir, mounts)]
-        if model := os.environ.get(f"CODEX_MODEL_{task.tier.upper()}") or os.environ.get("CODEX_MODEL"):
+        if model := ((task.params or {}).get("model_pin") or os.environ.get(f"CODEX_MODEL_{task.tier.upper()}")
+                     or os.environ.get("CODEX_MODEL")):
             argv += ["--model", model]
         argv.append(render_prompt(task, visible_dirs=visible))
         state: dict[str, Any] = {"text": "", "tokens": None}

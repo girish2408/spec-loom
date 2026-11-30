@@ -45,10 +45,24 @@ class Principal:
 
 
 def auth_mode() -> str:
-    mode = os.environ.get("SPECLOOM_AUTH", "none").lower()
-    if mode not in ("none", "token", "proxy"):
-        raise RuntimeError(f"SPECLOOM_AUTH must be none, token or proxy (got {mode})")
+    """Default is `token`. `none` (everyone is admin) is refused unless explicitly allowed for local development."""
+    mode = os.environ.get("SPECLOOM_AUTH", "token").lower()
+    if mode not in ("none", "token", "proxy", "oidc"):
+        raise RuntimeError(f"SPECLOOM_AUTH must be token, oidc, proxy or none (got {mode})")
+    if mode == "none" and os.environ.get("SPECLOOM_ALLOW_NO_AUTH") != "1":
+        raise RuntimeError("SPECLOOM_AUTH=none gives every visitor admin rights. Use token or proxy; for local "
+                           "development only, also set SPECLOOM_ALLOW_NO_AUTH=1.")
     return mode
+
+
+BOOTSTRAP_SUBJECT = "bootstrap-admin"
+BOOTSTRAP_PATHS = ("/auth/bootstrap", "/auth/me")
+
+
+def bootstrap_consumed() -> bool:
+    """The bootstrap token is single-use: once exchanged for a personal admin token it stops working."""
+    with session_scope() as s:
+        return s.scalar(select(ApiToken.id).where(ApiToken.created_by == BOOTSTRAP_SUBJECT).limit(1)) is not None
 
 
 def hash_token(token: str) -> str:
@@ -87,10 +101,37 @@ def roles_for_identity(email: str, groups: list[str]) -> frozenset[str]:
     return frozenset(roles)
 
 
+def _scim_checked(email: str, groups: list[str]) -> list[str]:
+    """A person the identity provider deactivated over SCIM cannot sign in; SCIM groups add to token groups."""
+    from . import scim
+
+    active, scim_groups = scim.status_for(email)
+    if active is False:
+        raise HTTPException(401, "This account was deactivated by your identity provider")
+    return sorted(set(groups) | set(scim_groups))
+
+
 def principal(request: Request) -> Principal:
     mode = auth_mode()
     if mode == "none":
         return Principal("local-admin", frozenset({"admin"}), "none")
+    if mode == "oidc":
+        header = request.headers.get("authorization", "")
+        token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
+        if not token:
+            raise HTTPException(401, "Sign in with your company account")
+        if not token.startswith(TOKEN_PREFIX):  # personal tokens still work for automation (service accounts)
+            from . import oidc
+
+            try:
+                who, claims_groups = oidc.identity(oidc.verify(token))
+            except oidc.OidcError as exc:
+                raise HTTPException(401, str(exc)) from exc
+            claims_groups = _scim_checked(who, claims_groups)
+            from . import tenancy
+
+            org = (tenancy.for_email(who) or "default") if tenancy.multi() else "default"
+            return Principal(who, roles_for_identity(who, claims_groups), "oidc", org)
     if mode == "proxy":
         if not _trusted(request.client.host if request.client else None):
             raise HTTPException(401, "Requests must come through the SSO proxy")
@@ -98,6 +139,7 @@ def principal(request: Request) -> Principal:
         if not email:
             raise HTTPException(401, "Not signed in")
         groups = [g.strip() for g in request.headers.get("x-forwarded-groups", "").split(",") if g.strip()]
+        groups = _scim_checked(email, groups)
         from . import tenancy
 
         tenant = "default"
@@ -112,7 +154,12 @@ def principal(request: Request) -> Principal:
         raise HTTPException(401, "Sign in with a SpecLoom access token")
     bootstrap = os.environ.get("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN")
     if bootstrap and secrets.compare_digest(token, bootstrap):
-        return Principal("bootstrap-admin", frozenset({"admin"}), "token")
+        if bootstrap_consumed():
+            raise HTTPException(401, "The setup token has already been used. Sign in with your personal token.")
+        if request.scope.get("path") not in BOOTSTRAP_PATHS:
+            raise HTTPException(403, "The setup token can only be exchanged for a personal admin token "
+                                     "(POST /auth/bootstrap).")
+        return Principal(BOOTSTRAP_SUBJECT, frozenset({"admin"}), "token")
     with session_scope() as s:
         row = s.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
         if row is None or row.revoked_at is not None:

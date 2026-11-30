@@ -9,6 +9,8 @@ done_when:
   - README.md explains what the app is, how to run it locally and where it is deployed.
   - The runbook covers deploy, rollback, destroy and incidents.
   - The evidence summary lists every gap from the gap plan with how it was closed and the gate that proves it.
+exit_verification:
+  - "test -s docs/spec/runbook.md"
 ---
 
 ## Purpose

@@ -1,0 +1,48 @@
+{{- if .Values.sandboxEngine.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "specloom.name" . }}-sandbox
+  labels: {{- include "specloom.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "specloom.name" . }}-sandbox
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: sandbox } }
+  template:
+    metadata:
+      labels: {{- include "specloom.labels" . | nindent 8 }}
+        app.kubernetes.io/component: sandbox
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
+      {{- with .Values.sandboxEngine.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.sandboxEngine.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.sandboxEngine.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: dind
+          image: {{ .Values.sandboxEngine.image }}
+          env: [{ name: DOCKER_TLS_CERTDIR, value: /certs }]
+          securityContext: { privileged: {{ .Values.sandboxEngine.privileged }} }
+          ports: [{ name: docker, containerPort: 2376 }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/docker }
+            - { name: workspace, mountPath: /workspace }
+      volumes:
+        - { name: workspace, persistentVolumeClaim: { claimName: {{ include "specloom.name" . }}-workspace } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: {{ .Values.sandboxEngine.storage }} } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: {{ include "specloom.name" . }}-sandbox }
+spec:
+  selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: sandbox }
+  ports: [{ name: docker, port: 2376, targetPort: docker }]
+{{- end }}

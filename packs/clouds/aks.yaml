@@ -1,0 +1,17 @@
+id: aks
+name: Azure Kubernetes Service (AKS)
+description: AKS + Azure Database for PostgreSQL + Key Vault (CSI driver), Terraform for the platform, Helm for the app.
+provider: azure
+default_region: uaenorth
+credentials: [AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID]
+cli: az
+deploy: |
+  Platform with Terraform in infra/aks/ (or the existing cluster named in the guidelines): resource group
+  {slug}-{env}, AKS with Azure CNI, workload identity and Azure Policy add-on, ACR attached to the cluster, Azure
+  Database for PostgreSQL flexible server with private access, Key Vault with the Secrets Store CSI driver, Log
+  Analytics. Then the app with Helm from deploy/helm/{slug}: one Deployment + Service per service, Ingress (or
+  Application Gateway for Containers) with TLS, resource requests/limits, liveness/readiness probes, a
+  PodDisruptionBudget and a HorizontalPodAutoscaler. `helm upgrade --install --atomic --wait`.
+  Write deploy/outputs.json with web_url, api_url, the cluster id and the Helm release name.
+verify: "kubectl get deploy -n {slug}-{env} -o name | wc -l"
+state_backend: Terraform state in an Azure Storage account backend (azurerm) with locking; never locally.

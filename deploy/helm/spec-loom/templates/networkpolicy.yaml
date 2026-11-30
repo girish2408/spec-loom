@@ -1,0 +1,25 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default deny; the API is reachable from the ingress controller; only workers reach the sandbox engine.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ include "specloom.name" . }}-default-deny }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }} } }
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ include "specloom.name" . }}-api-ingress }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/component: api } }
+  ingress: [{ ports: [{ port: 8000 }] }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: {{ include "specloom.name" . }}-sandbox-from-workers }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/component: sandbox } }
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/component: worker } } }]
+      ports: [{ port: 2376 }]
+{{- end }}

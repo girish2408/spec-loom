@@ -1,0 +1,43 @@
+# Every commit in a pull request is signed off (DCO), and user-visible changes update CHANGELOG.md.
+name: Contribution checks
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  dco:
+    name: DCO
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Every commit has a Signed-off-by matching its author
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bad=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            author="$(git show -s --format='%an <%ae>' "$c")"
+            case "$author" in *"[bot]"*|*dependabot*) continue;; esac
+            if ! git show -s --format=%B "$c" | grep -qiF "Signed-off-by: $author"; then
+              echo "::error::$c ($author) is missing 'Signed-off-by: $author' — see CONTRIBUTING.md"; bad=1
+            fi
+          done
+          exit $bad
+  changelog:
+    name: Changelog updated
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-changelog') && github.actor != 'dependabot[bot]' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed="$(git diff --name-only "$BASE...$HEAD")"
+          if echo "$changed" | grep -qE '^(apps|packs|packages)/' && ! echo "$changed" | grep -qx 'CHANGELOG.md'; then
+            echo "::error::This change touches apps/, packs/ or packages/ but not CHANGELOG.md (add a line under [Unreleased], or label no-changelog)"
+            exit 1
+          fi

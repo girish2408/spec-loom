@@ -7,6 +7,8 @@ done_when:
   - "Environment {{environment}} runs exactly the requested release."
   - Infrastructure is unchanged; only the application version moved.
   - "deploy/{{environment}}/outputs.json shows the rolled-back release and live URLs."
+exit_verification:
+  - "test -d deploy/{{environment}}"
 ---
 
 ## Purpose

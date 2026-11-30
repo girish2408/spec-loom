@@ -1,0 +1,12 @@
+request:
+  door: new
+  name: Field Notes
+  description: Field engineers record site visits with photos and supervisors approve them.
+  platforms: [web]
+  features: [Record a visit, Attach photos, Approve a visit]
+  autonomy: L3
+expect:
+  tasks: [t03.stories, t05.adr_challenge, t15.review.correctness, t15.review.security, t15.review.maintainability,
+          g.test_integrity, g.regression, g.goal, g.ledger]
+  locks: { t12.backend.f01: "write:backend" }
+  min_critical_path_hours: 8

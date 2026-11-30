@@ -148,3 +148,41 @@ stays in the SpecLoom database.
 | 3 | Durable orchestration (Temporal) for long runs |
 | 4 | Remote workers in the customer's cloud; portal + API as hosted control plane |
 | 5 | SSO, RBAC, tenants, ticket intake |
+
+## 9. Scheduler details (`runner/scheduler.py`)
+Pure functions, identical on every worker.
+- **Edges.** A normal edge needs the upstream task passed, skipped or deferred. A `complete` edge
+  (`params.complete_deps`) only needs it finished, whatever the outcome; reports and retros use it.
+- **Named locks** (`params.locks`). Tasks with the same lock never run together. The compiler adds `write:<lane>`
+  (one writer per lane tree), `merge` (merges are serialized) and `deploy:<env>` (one deployment per environment).
+- **Work packages.** Two agent tasks that could run at the same time, write overlapping paths and share no lock are a
+  compile error.
+- **Wait nodes** (approvals, external dependencies, review windows) do not take a parallel slot.
+- **Order.** Longest remaining critical path first (`params.estimate_h`, defaulted from the model tier), then wave,
+  then key.
+- **Atomic claim.** `pending → running` is a compare-and-set update, so two workers never start the same task.
+- **Plan view** (`GET /runs/{id}/plan`): waves, the critical path, earliest start and slack per task.
+
+## 10. Story breakdown (`stories.py`)
+When the requirements baseline passes, the feature-group build tasks are replaced by one task per story and lane:
+- The PRD's **Story map** (Story | Feature | Depends on | Data model) gives edges between story tasks in a lane.
+- Every story gets a backend → frontend edge.
+- Acceptance criteria are copied verbatim.
+- A **feature context pack** carries the feature text, the data rows the story touches, and the stories it builds on.
+
+Downstream edges and fix targets are rewritten to the new tasks. If the PRD has no parsable stories, or more than 60,
+the feature groups stay. The `goal_coverage` gate (`g.goal`) fails if any story task did not pass and was not
+explicitly deferred.
+
+## 11. Working style
+- **Three read-only reviewers** (correctness, security, maintainability) each write one verdict file. `g.review`
+  needs all three to approve.
+- **Adversarial ADR challenge** (`t05.adr_challenge`, playbook T05-challenge). Any `Holds: no` sends the decision
+  back through `g.analyze`.
+- **Decision sheets** (`templates/decision-sheet.md`): weighted criteria, scored options, "Shortcuts rejected", and
+  grounding in official documentation.
+- **Core rules** (`packs/core-rules.yaml`) are rendered into every prompt. `tests/test_core_rules.py` keeps them in
+  sync with the constitution and the gates that enforce them.
+- **Sandbox guard** (`sandbox_guard` in the guardrail pack): commands an agent may never run. They are passed to
+  Claude Code as `--disallowedTools` and listed in every prompt.
+- **Exit verification** (`exit_verification` in every playbook): commands that must pass before a task may finish.

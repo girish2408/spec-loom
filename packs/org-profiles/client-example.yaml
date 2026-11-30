@@ -1,0 +1,14 @@
+# Per-client profile: everything from the company default, plus this client's own playbooks, approvals and locales.
+# Copy it for each client (client-<name>.yaml) and point `playbooks.overlay` at that client's folder.
+id: client-example
+name: Example client (per-client templates)
+description: Company defaults plus this client's release-notes format, sign-off approver and Arabic + English UI.
+extends: default
+playbooks:
+  overlay: overlays/client-example        # a playbook here with the same id replaces the default for this client
+standards:
+  locales: [en, ar]                        # generated apps support English and Arabic (right-to-left)
+  ci: github
+approval_chain:
+  release: { role: client-signoff, required_at: [L1, L2, L3] }
+segregation_of_duties: [change_request, feature_merge, release]

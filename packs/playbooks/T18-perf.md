@@ -8,6 +8,8 @@ done_when:
   - Every script defines thresholds taken from nfr.md (default p95 < 500 ms, error rate < 1%).
   - Scripts exercise the main stories' API calls, not only /health.
   - tests/perf/README.md explains how to run each script and what the thresholds mean.
+exit_verification:
+  - "test -n \"$(ls tests/perf 2>/dev/null)\""
 ---
 
 ## Purpose

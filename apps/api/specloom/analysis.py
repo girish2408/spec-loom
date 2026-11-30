@@ -17,6 +17,7 @@ the result, so reviewers and the product's own CI see exactly what the gate saw.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -158,6 +159,38 @@ def blocking(findings: list[Finding], fail_on: str) -> list[Finding]:
     return [f for f in findings if RANK.get(f.severity, 2) >= floor]
 
 
+# ---------------------------------------------------------------------------- licence / IP on generated code
+
+COPYLEFT = re.compile(r"SPDX-License-Identifier:\s*(?:\(?\s*)?((?:A|L)?GPL-[\w.+-]+|SSPL-[\w.]+|EUPL-[\w.]+|"
+                      r"CC-BY-SA-[\w.]+|OSL-[\w.]+)|GNU (?:Affero |Lesser )?General Public License", re.I)
+COPYRIGHT = re.compile(r"Copyright\s*(?:\(c\)|©)\s*(?:\d{4}(?:\s*[-,]\s*\d{4})*)\s+([^\n*]{3,80})", re.I)
+SOURCE_EXT = {".py", ".ts", ".tsx", ".js", ".jsx", ".java", ".kt", ".cs", ".go", ".rb", ".php", ".rs", ".swift",
+              ".scala", ".c", ".cc", ".cpp", ".h", ".vue", ".sql", ".sh"}
+IP_SKIP = {"node_modules", ".git", ".venv", "venv", "dist", "build", "vendor", "third_party", "target", ".next"}
+
+
+def ip_findings(product: Path, owners: list[str]) -> list[Finding]:
+    """Copyleft licence text, or a third party's copyright notice, inside code the agents wrote."""
+    allowed = [o.lower() for o in owners]
+    out: list[Finding] = []
+    for path in product.rglob("*"):
+        if path.suffix not in SOURCE_EXT or not path.is_file() or set(path.relative_to(product).parts) & IP_SKIP:
+            continue
+        try:
+            head = path.read_text("utf-8", errors="ignore")[:6000]
+        except OSError:
+            continue
+        rel = path.relative_to(product).as_posix()
+        if m := COPYLEFT.search(head):
+            out.append(Finding("ip-check", "high", (m.group(1) or "GPL").upper(), rel,
+                               "copyleft licence text in generated code: remove it or get legal approval"))
+        for holder in COPYRIGHT.findall(head):
+            if not any(o in holder.lower() for o in allowed):
+                out.append(Finding("ip-check", "medium", "third-party-copyright", rel,
+                                   f"copyright notice for '{holder.strip()[:60]}': check where this code came from"))
+    return out
+
+
 # ---------------------------------------------------------------------------- running
 
 
@@ -225,6 +258,16 @@ async def run_static(product: Path, toolchain: dict[str, Any], sh: Shell, emit: 
     if chain.get("sbom"):
         plan.append(("sbom", "supply_chain", "syft", chain,
                      f"syft dir:. -q --exclude ./node_modules/** -o cyclonedx-json={SEC_DIR}/sbom.cdx.json"))
+    if "sonarqube" in sast:  # native connector: the scanner waits for the quality gate and fails with it
+        cfg = sast["sonarqube"] or {}
+        key = cfg.get("project_key") or product.name
+        plan.append(("sonarqube", "sast", "" if cfg.get("mode") == "gate_only" else "sonar-scanner",
+                     {**cfg, "env": [cfg.get("url_env", "SONAR_HOST_URL"), cfg.get("token_env", "SONAR_TOKEN")]},
+                     f"sonar-scanner -Dsonar.projectKey={key} -Dsonar.host.url=${cfg.get('url_env', 'SONAR_HOST_URL')} "
+                     f"-Dsonar.token=${cfg.get('token_env', 'SONAR_TOKEN')} -Dsonar.qualitygate.wait=true "
+                     "-Dsonar.qualitygate.timeout=600 -Dsonar.exclusions=docs/**,**/node_modules/**"))
+    if chain.get("ip_check") is not None:
+        plan.append(("ip-check", "supply_chain", "", chain.get("ip_check") or {}, ""))
     for custom in toolchain.get("custom") or []:
         plan.append((str(custom.get("name", "custom")), str(custom.get("category", "custom")), "", custom,
                      str(custom.get("run", "true"))))
@@ -237,6 +280,12 @@ async def run_static(product: Path, toolchain: dict[str, Any], sh: Shell, emit: 
             continue
         if binary and not docker_sandbox and not shutil.which(binary):
             result.status, result.note = "error", f"`{binary}` is not installed (fails closed; it ships in the sandbox image)"
+            results.append(result)
+            continue
+        if tool == "ip-check":  # built in, no sandbox command
+            result.findings = ip_findings(product, list(cfg.get("owners", [])) + [product.name])
+            result.blocking = blocking(result.findings, str(cfg.get("fail_on", "high")))
+            result.status = "failed" if result.blocking else "passed"
             results.append(result)
             continue
         await emit("info", f"$ {tool} ({category})")
@@ -256,6 +305,11 @@ async def run_static(product: Path, toolchain: dict[str, Any], sh: Shell, emit: 
             result.findings = parse_sarif(sarif, tool)
             if code != 0 and not result.findings and not sarif.is_file():
                 result.status, result.note = "error", f"exit {code}: {out[-300:]}"
+        elif tool == "sonarqube" and cfg.get("mode") == "gate_only":
+            result.status, result.note = sonar_gate(cfg)
+        elif tool == "sonarqube":
+            if code != 0:
+                result.status, result.note = "failed", f"SonarQube quality gate failed or did not finish: {out[-400:]}"
         else:  # custom command: its exit code decides; an optional SARIF file adds the details
             if cfg.get("sarif"):
                 result.findings = parse_sarif(product / str(cfg["sarif"]), tool)
@@ -267,6 +321,28 @@ async def run_static(product: Path, toolchain: dict[str, Any], sh: Shell, emit: 
             result.status = "failed"
         results.append(result)
     return results
+
+
+def sonar_gate(cfg: dict[str, Any]) -> tuple[str, str]:
+    """gate_only mode: the company's CI already analyses with SonarQube; read the quality gate of this branch."""
+    import os
+
+    import httpx
+
+    url = os.environ.get(str(cfg.get("url_env", "SONAR_HOST_URL")), "").rstrip("/")
+    token = os.environ.get(str(cfg.get("token_env", "SONAR_TOKEN")), "")
+    if not url.startswith("https://") or not token:
+        return "error", "SonarQube gate_only needs SONAR_HOST_URL (https) and SONAR_TOKEN"
+    params = {"projectKey": str(cfg.get("project_key", ""))}
+    if cfg.get("branch"):
+        params["branch"] = str(cfg["branch"])
+    try:
+        resp = httpx.get(f"{url}/api/qualitygates/project_status", params=params, auth=(token, ""), timeout=30)
+        resp.raise_for_status()
+        status = resp.json().get("projectStatus", {}).get("status", "NONE")
+    except httpx.HTTPError as exc:
+        return "error", f"SonarQube API: {exc}"
+    return ("passed", "quality gate OK") if status == "OK" else ("failed", f"quality gate {status}")
 
 
 def report_markdown(results: list[ToolResult], standards: list[str], title: str = "Code analysis") -> str:

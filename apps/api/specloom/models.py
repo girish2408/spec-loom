@@ -48,6 +48,8 @@ class Run(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     kind: Mapped[str | None] = mapped_column(String(16), nullable=True)  # delivery | ops
     work_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)  # branch tasks merge into
+    base_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)  # product HEAD when the run began
+    framework_version: Mapped[str | None] = mapped_column(String(40), nullable=True)  # SpecLoom + packs version
     cost_estimated: Mapped[bool | None] = mapped_column(nullable=True, default=False)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -275,4 +277,154 @@ class FrameworkProposal(Base):
     decided_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IncomingRequest(Base):
+    """Every request that reaches SpecLoom, classified before it becomes work (docs/specs/governance.md §Incoming)."""
+
+    __tablename__ = "incoming_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    text: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(40), default="portal")  # portal | api | email | jira | servicenow …
+    kind: Mapped[str] = mapped_column(String(20))  # feature | bug | change | infra | ops | security | question
+    door: Mapped[str | None] = mapped_column(String(20), nullable=True)  # new | change | adopt | ops | none
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    reasons: Mapped[list] = mapped_column(JSON, default=list)
+    product_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="new")  # new | routed | rejected | answered
+    routed_to: Mapped[str | None] = mapped_column(String(80), nullable=True)  # CR ref, run id, ticket
+    created_by: Mapped[str] = mapped_column(String(200), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IntegrationLink(Base):
+    """A SpecLoom item mirrored in an external tool (Jira issue, Azure Boards work item, ServiceNow record)."""
+
+    __tablename__ = "integration_links"
+    __table_args__ = (UniqueConstraint("tenant", "system", "local_ref", name="uq_integration_link"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    system: Mapped[str] = mapped_column(String(20))  # jira | azure-boards | servicenow
+    local_ref: Mapped[str] = mapped_column(String(200))  # e.g. "<product>#CR-004" or "run:12/x.ext-001"
+    remote_id: Mapped[str] = mapped_column(String(120))
+    url: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(40), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WebhookSubscription(Base):
+    """Outbound webhook: SpecLoom POSTs signed JSON events (HMAC-SHA256) to this URL."""
+
+    __tablename__ = "webhook_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    url: Mapped[str] = mapped_column(String(500))
+    events: Mapped[list] = mapped_column(JSON, default=list)  # [] = all
+    secret_hash: Mapped[str] = mapped_column(String(64))  # sha256 of the signing secret (secret shown once)
+    secret_sealed: Mapped[str] = mapped_column(Text, default="")  # the secret, sealed for the worker
+    active: Mapped[bool] = mapped_column(default=True)
+    created_by: Mapped[str] = mapped_column(String(200), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_status: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+
+class OutboxEvent(Base):
+    """Events for webhooks and tool sync, delivered by the worker with retries (at least once)."""
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    kind: Mapped[str] = mapped_column(String(60))
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    delivered: Mapped[bool] = mapped_column(default=False, index=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ScimUser(Base):
+    """A person provisioned by the identity provider over SCIM (scim.py)."""
+
+    __tablename__ = "scim_users"
+    __table_args__ = (UniqueConstraint("tenant", "user_name", name="uq_scim_user"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    user_name: Mapped[str] = mapped_column(String(200), index=True)  # email
+    external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    active: Mapped[bool] = mapped_column(default=True)
+    groups: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ScimGroup(Base):
+    __tablename__ = "scim_groups"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    members: Mapped[list] = mapped_column(JSON, default=list)  # ScimUser ids
+
+
+class Delegation(Base):
+    """While someone is away, another person may decide approvals for one of their roles (until a date)."""
+
+    __tablename__ = "delegations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    from_subject: Mapped[str] = mapped_column(String(200))
+    to_subject: Mapped[str] = mapped_column(String(200), index=True)
+    role: Mapped[str] = mapped_column(String(40))
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PromptLog(Base):
+    """What each agent task was asked and answered, redacted, for audit and reproducibility (redaction.py)."""
+
+    __tablename__ = "prompt_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    run_id: Mapped[int] = mapped_column(Integer, index=True)
+    node_key: Mapped[str] = mapped_column(String(120))
+    loop: Mapped[int] = mapped_column(Integer, default=1)
+    harness: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(120), default="")
+    prompt_sha256: Mapped[str] = mapped_column(String(64))
+    prompt: Mapped[str] = mapped_column(Text)  # redacted
+    response: Mapped[str] = mapped_column(Text, default="")  # redacted summary
+    redactions: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class AuditCheckpoint(Base):
+    """Audit retention: entries up to `through_id` were exported and removed; `last_hash` keeps the chain verifiable."""
+
+    __tablename__ = "audit_checkpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    through_id: Mapped[int] = mapped_column(Integer)
+    last_hash: Mapped[str] = mapped_column(String(64))
+    removed: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SiemCursor(Base):
+    """How far the audit log has been delivered to the SIEM."""
+
+    __tablename__ = "siem_cursor"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_id: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

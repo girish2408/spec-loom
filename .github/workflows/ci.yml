@@ -70,8 +70,9 @@ jobs:
       - name: Release image (portal + API + worker) starts and serves the portal
         run: |
           docker build -t spec-loom:ci .
-          docker run -d --name sl -p 8000:8000 -e SPECLOOM_AUTH=none spec-loom:ci
-          for i in $(seq 1 30); do curl -fsS localhost:8000/health && break; sleep 2; done
+          docker run -d --name sl -p 8000:8000 -e SPECLOOM_AUTH=none -e SPECLOOM_ALLOW_NO_AUTH=1 spec-loom:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8000/health && break; sleep 2; done || true
+          curl -fsS localhost:8000/health || { docker logs sl; exit 1; }
           curl -fsS localhost:8000/ | grep -q "<html"
           curl -fsS localhost:8000/api/meta | grep -q harnesses
           docker logs sl | tail -20
@@ -97,7 +98,12 @@ jobs:
           /tmp/v/bin/specloom init --no-sandbox
           (/tmp/v/bin/specloom start --no-browser --port 8123 > /tmp/sl.log 2>&1 &)
           for i in $(seq 1 30); do curl -fsS localhost:8123/health && break; sleep 2; done
-          TOKEN=$(grep BOOTSTRAP $HOME/.specloom/config.env | cut -d= -f2)
+          SETUP=$(grep BOOTSTRAP $HOME/.specloom/config.env | cut -d= -f2)
+          # the setup token is single-use: exchange it for a personal admin token, as the sign-in page does
+          curl -fsS -X POST -H "Authorization: Bearer $SETUP" -H 'Content-Type: application/json' -d '{"subject":"ci"}' \
+            -o /tmp/admin.json localhost:8123/api/auth/bootstrap
+          TOKEN=$(python -c "import json; print(json.load(open('/tmp/admin.json'))['token'])")
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $SETUP" localhost:8123/api/projects)" = 401
           curl -fsS localhost:8123/ | grep -q "<html"
           RID=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
             -d '{"door":"new","name":"Smoke Test","description":"A small product to prove the install works","platforms":["web"],"features":["Book slot"],"harness":"simulated","autonomy":"L3"}' \
@@ -120,3 +126,14 @@ jobs:
         with: { node-version: "22" }
       - run: npm test
       - run: npm pack --dry-run
+
+  helm:
+    name: Helm chart (lint + render + schema)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+      - run: helm lint deploy/helm/spec-loom
+      - run: helm template t deploy/helm/spec-loom --set postgres.cloudnativepg.enabled=true > rendered.yaml
+      - run: docker run --rm -v "$PWD:/w" ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary -ignore-missing-schemas /w/rendered.yaml
+

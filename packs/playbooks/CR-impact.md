@@ -12,6 +12,9 @@ done_when:
   - The tests that must be re-run or updated are named, by file.
   - Data, security and performance impact are each stated, or explicitly "none".
   - A rollback plan exists if the change includes a migration.
+exit_verification:
+  - "test -s docs/spec/changes/{{change_id}}-impact.md"
+  - "grep -q '^## Affected lanes' docs/spec/changes/{{change_id}}-impact.md"
 ---
 
 ## Purpose

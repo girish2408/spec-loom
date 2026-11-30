@@ -1,0 +1,90 @@
+image:
+  repository: ghcr.io/girish2408/spec-loom
+  tag: ""                 # defaults to the chart appVersion; pin by digest in production (image.digest)
+  digest: ""
+  pullPolicy: IfNotPresent
+sandboxImage: ghcr.io/girish2408/spec-loom-sandbox
+
+# Secrets come from Secrets you create (or External Secrets / the CSI driver):
+existingSecret: spec-loom          # API + worker: DATABASE_URL, SPECLOOM_SCIM_TOKEN, …
+workerSecret: spec-loom-worker     # worker only: SPECLOOM_SECRET_KEY, model keys — the API never receives these
+
+config:
+  SPECLOOM_AUTH: oidc                     # token | oidc | proxy
+  SPECLOOM_OIDC_ISSUER: ""
+  SPECLOOM_OIDC_CLIENT_ID: ""
+  SPECLOOM_PORTAL_URL: https://specloom.example.com
+  SPECLOOM_CORS_ORIGINS: https://specloom.example.com
+  SPECLOOM_TENANCY: single
+  SPECLOOM_SANDBOX: docker
+  SPECLOOM_MAX_PARALLEL: "4"
+  SPECLOOM_AUDIT_RETENTION_DAYS: "400"
+  SPECLOOM_PROMPT_LOG_RETENTION_DAYS: "90"
+
+# Where model keys live: sealed | vault | azure-keyvault | aws-secretsmanager (set as an env var, not in the ConfigMap)
+secretsBackend: sealed
+
+api:
+  replicas: 2
+  resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { cpu: "1", memory: 1Gi } }
+  pdb: { minAvailable: 1 }
+
+worker:
+  replicas: 2
+  resources: { requests: { cpu: 500m, memory: 1Gi }, limits: { cpu: "2", memory: 4Gi } }
+  autoscaling:            # workers lease runs, so scaling out is safe; scale-in waits for leases to move
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  terminationGracePeriodSeconds: 300
+
+# Isolated container engine for agent sandboxes (docker-in-docker over TLS). It needs a privileged pod: run it on a
+# dedicated, tainted node pool, or use a sandboxing runtime (sysbox / Kata) via runtimeClassName.
+sandboxEngine:
+  enabled: true
+  image: docker:29-dind
+  runtimeClassName: ""
+  privileged: true
+  storage: 100Gi
+  nodeSelector: {}
+  tolerations: []
+
+ingress:
+  enabled: true
+  className: nginx
+  host: specloom.example.com
+  tls: { secretName: spec-loom-tls }
+  annotations: {}
+
+# PostgreSQL: use a managed service (Azure Database for PostgreSQL, RDS) — set DATABASE_URL in the Secret — or let
+# the chart create a CloudNativePG cluster (requires the CNPG operator): 3 instances, synchronous replication.
+postgres:
+  cloudnativepg:
+    enabled: false
+    instances: 3
+    storage: 50Gi
+    backup:                       # Barman object-store backups + WAL archiving (point-in-time recovery)
+      destinationPath: ""         # s3://bucket/specloom or https://<account>.blob.core.windows.net/specloom
+      secretName: ""
+
+backup:                          # logical backups for managed databases (in addition to the provider's own)
+  enabled: true
+  schedule: "17 2 * * *"
+  image: postgres:16-alpine
+  pvc: { size: 50Gi }
+  keep: 14
+
+workspace:
+  storage: 200Gi                 # generated products (git repos); ReadWriteMany if workers run on several nodes
+  accessMode: ReadWriteMany
+  storageClassName: ""
+
+networkPolicy:
+  enabled: true
+
+serviceAccount:
+  annotations: {}                # e.g. azure.workload.identity/client-id or eks.amazonaws.com/role-arn
+
+podSecurityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }

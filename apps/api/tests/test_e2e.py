@@ -56,9 +56,14 @@ def test_new_project_full_run_with_approvals(isolated_env):
         assert detail["run"]["status"] == "passed", failed
         # parallelism actually happened in wave 3
         w3 = [n for n in detail["nodes"] if n["wave"] == 3 and n["started_at"]]
-        starts = sorted(n["started_at"] for n in w3)
-        ends = sorted(n["finished_at"] for n in w3)
-        assert starts[1] < ends[0], "expected overlapping wave-3 tasks"
+        assert any(a["started_at"] < b["finished_at"] and b["started_at"] < a["finished_at"]
+                   for a in w3 for b in w3 if a["key"] < b["key"]), "expected overlapping wave-3 tasks"
+        # one build task per story and lane, acceptance criteria verbatim, backend -> frontend edge per story
+        story_nodes = [n for n in detail["nodes"] if n["key"].endswith(".us-01")]
+        assert {n["lane"] for n in story_nodes} >= {"backend", "web"}
+        web = next(n for n in story_nodes if n["lane"] == "web")
+        assert "t12.backend.us-01" in web["depends_on"]
+        assert not any(n["key"].endswith(".f01") and n["lane"] == "backend" for n in detail["nodes"])
 
         files = client.get(f"/runs/{run_id}/files").json()["files"]
         assert "docs/spec/prd.md" in files and "docs/spec/contracts/VERSION" in files

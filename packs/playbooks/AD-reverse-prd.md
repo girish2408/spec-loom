@@ -11,6 +11,9 @@ done_when:
   - Describes what the app does today, not what it should do. Bugs found are listed as known issues, not fixed in the spec.
   - Every screen and route maps to a feature F.. and at least one story US-.. with acceptance criteria.
   - Each feature notes the source files that implement it.
+exit_verification:
+  - "test -s docs/spec/prd.md"
+  - "grep -q '^## Features' docs/spec/prd.md"
 ---
 
 ## Purpose

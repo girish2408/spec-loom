@@ -64,7 +64,8 @@ class GenericHarness:
             for _ in range(int(os.environ.get("GENERIC_MAX_STEPS", "40"))):
                 resp = await client.post(
                     f"{base}/chat/completions", headers=headers,
-                    json={"model": cfg["GENERIC_MODEL"], "messages": messages, "tools": TOOLS},
+                    json={"model": (task.params or {}).get("model_pin") or cfg["GENERIC_MODEL"], "messages": messages,
+                          "tools": TOOLS},
                 )
                 resp.raise_for_status()
                 data = resp.json()

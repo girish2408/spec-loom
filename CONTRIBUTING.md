@@ -27,3 +27,18 @@ docker compose up --build
 ## Adding a harness
 Implement the `HarnessAdapter` protocol in `apps/api/specloom/harness/`, register it in `harness/__init__.py`,
 render instructions with `render_prompt()`, respect `task.owns`, and report `cost_usd`.
+
+## Sign your commits (DCO)
+SpecLoom is Apache-2.0. Every commit must be signed off under the [Developer Certificate of Origin](DCO), which
+says you wrote the change or have the right to contribute it:
+
+```bash
+git commit -s -m "feat: …"      # adds "Signed-off-by: Your Name <you@example.com>"
+git rebase --signoff main        # fix a branch that is missing sign-offs
+```
+The `DCO` check fails a pull request with an unsigned commit (bots are exempt).
+
+## Changelog and versions
+- Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for every user-visible change; CI checks that a
+  pull request touching `apps/`, `packs/` or `packages/` also touches the changelog (label `no-changelog` to skip).
+- Versions follow [docs/versioning.md](docs/versioning.md) (SemVer, with packs and the API covered).

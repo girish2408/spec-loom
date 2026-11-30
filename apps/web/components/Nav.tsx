@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { setLang, useLang } from "@/lib/i18n";
 
 const LINKS = [
   { section: "Get started" },
@@ -10,6 +11,7 @@ const LINKS = [
   { section: "Deliver" },
   { href: "/new", label: "Start a project", icon: "＋" },
   { href: "/projects", label: "Projects & runs", icon: "▦" },
+  { href: "/portfolio", label: "Portfolio", icon: "📊" },
   { section: "Govern" },
   { href: "/governance", label: "Ledger & lessons", icon: "📒" },
   { href: "/evolution", label: "Framework health", icon: "🌱" },
@@ -19,12 +21,13 @@ const LINKS = [
 
 export default function Nav() {
   const path = usePathname();
+  const { lang, t } = useLang();
   return (
     <nav className="nav" aria-label="Main">
       {LINKS.map((item, i) =>
         "section" in item ? (
           <div key={i} className="nav-section">
-            {item.section}
+            {t(item.section)}
           </div>
         ) : (
           <Link
@@ -33,10 +36,14 @@ export default function Nav() {
             className={(item.href === "/" ? path === "/" : path.startsWith(item.href)) ? "active" : ""}
           >
             <span aria-hidden>{item.icon}</span>
-            {item.label}
+            {t(item.label)}
           </Link>
         ),
       )}
+      <button className="btn" style={{ marginTop: "1rem" }} onClick={() => setLang(lang === "ar" ? "en" : "ar")}
+        aria-label="Switch language">
+        {lang === "ar" ? "English" : "العربية"}
+      </button>
     </nav>
   );
 }

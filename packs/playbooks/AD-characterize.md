@@ -7,6 +7,8 @@ done_when:
   - Every main user flow from the assessment has a test that records today's behaviour.
   - Tests run against the migrated app as well (same inputs, same expected outputs).
   - Each test file says `Covers:` with the flow or story it locks.
+exit_verification:
+  - "test -n \"$(ls tests/characterization 2>/dev/null)\""
 ---
 
 ## Purpose

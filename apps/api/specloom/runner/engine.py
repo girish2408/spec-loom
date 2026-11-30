@@ -23,15 +23,27 @@ from ..db import session_scope
 from ..harness import TaskEnvelope, get_harness
 from ..models import Approval, Event, Node, Project, Run
 from ..notify import notify
+from . import scheduler
 from .gates import GateContext, run_gate
+from .scheduler import DONE_OK, TERMINAL  # noqa: F401 - re-exported; scheduler.py owns the rules
 from .task_checks import verify_task
 
 log = logging.getLogger("specloom.runner")
 
-TERMINAL = {"passed", "failed", "skipped"}
-DONE_OK = {"passed", "skipped"}
+
 TASK_LOOPS = max(1, int(os.environ.get("SPECLOOM_TASK_LOOPS", "3")))
 TIER_ESTIMATE_USD = {"frontier": 1.50, "standard": 0.80, "cheap": 0.10}
+PROTECTED_PLAYBOOKS = {"T05", "T05-challenge", "T06", "T15"}  # architecture, threat model, review keep their tier
+DOWNGRADE = {"frontier": "standard", "standard": "cheap"}
+
+
+def effective_tier(tier: str, playbook: str | None, spent: float, budget: float, org: dict[str, Any]) -> str:
+    """Budget-aware routing: past `models.downgrade_at` (default 80%) of the budget, step a tier down, except for
+    the tasks where quality matters most."""
+    share = float(((org or {}).get("models") or {}).get("downgrade_at", 0.8))
+    if budget <= 0 or spent / budget < share or (playbook or "") in PROTECTED_PLAYBOOKS:
+        return tier
+    return DOWNGRADE.get(tier, tier)
 _seq_lock = threading.Lock()
 
 try:  # optional OpenTelemetry (enterprise.md §7)
@@ -90,11 +102,21 @@ def _deploy_scope(params: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]
         cloud = packs.get_cloud(ctx["product"].get("deploy_target") or "local")
     except packs.PackError:
         return {"credentials": [], "docker_access": False}
-    return {"credentials": deploy_env(cloud), "docker_access": bool(cloud.get("docker_access"))}
+    creds = deploy_env(cloud)
+    if params.get("identity") == "admin":  # e.g. creating the landing zone; needs an approved ledger Decision
+        from ..identity import admin_granted
+
+        if not admin_granted(ctx["product_dir"], ctx.get("run_id"), params.get("_node_key", "")):
+            raise PermissionError("This task asks for the admin identity, which needs an approved Decision in the "
+                                  "ledger (Run → task → Grant admin identity). It runs as the deploy identity "
+                                  "otherwise.")
+        creds = [f"ADMIN_{c}" for c in creds]
+    return {"credentials": creds, "docker_access": bool(cloud.get("docker_access"))}
 
 
 class RunManager:
     def __init__(self) -> None:
+        self._held: dict[int, dict[str, str]] = {}
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._wake: dict[int, asyncio.Event] = {}
         self._paused: set[int] = set()
@@ -125,6 +147,19 @@ class RunManager:
                 node.status = "pending"
             if run.started_at is None:
                 run.started_at = now()
+            project = s.get(Project, run.project_id)
+            if run.framework_version is None and project and Path(project.workspace_path).exists():
+                from .. import trust  # reproducibility: which framework, packs and playbooks built this
+
+                try:
+                    data = trust.stamp(Path(project.workspace_path), project.org_profile, project.guardrails,
+                                       project.stack)
+                    run.framework_version = trust.label(data)
+                except Exception:  # noqa: BLE001 - a stamp must never stop a run
+                    log.exception("could not stamp framework version for run %s", run_id)
+            if run.base_commit is None:  # test integrity compares against the product as it was before this run
+                if project and (Path(project.workspace_path) / ".git").exists():
+                    run.base_commit = workspace.head(Path(project.workspace_path), run.work_ref or "HEAD") or None
             run.status = "running"
             run.finished_at = None
             run.error = None
@@ -136,7 +171,10 @@ class RunManager:
     def resume(self, run_id: int) -> None:
         with session_scope() as s:
             for node in s.scalars(select(Node).where(Node.run_id == run_id)):
-                if node.status in ("failed", "skipped", "running"):
+                # failing-only reopen: failed tasks and the ones skipped because of them; passed, deferred and
+                # deliberately skipped tasks keep their result
+                skipped_by_failure = node.status == "skipped" and node.summary.startswith("Skipped: an upstream")
+                if node.status in ("failed", "running") or skipped_by_failure:
                     node.status = "pending"
                     node.attempts = 0
                     if node.handler == "approval":  # a rejected approval is asked again in a new round
@@ -211,22 +249,20 @@ class RunManager:
 
                 paused = run_id in self._paused
                 if not paused:
-                    for node in sorted(nodes, key=lambda n: (n.wave, n.key)):
-                        if len(running) >= ctx["max_parallel"]:
-                            break
-                        if node.status != "pending" or node.key in running:
-                            continue
-                        if not all(status.get(d) in DONE_OK for d in node.depends_on):
-                            continue
-                        busy = [o for k in running for o in ctx["owns"].get(k, [])]
-                        if node.owns and globs_overlap(node.owns, busy):
-                            continue
+                    chosen = scheduler.pick(nodes, set(running), ctx["owns"], ctx["max_parallel"], globs_overlap)
+                    by_key = {n.key: n for n in nodes}
+                    for key in chosen.wait:
+                        node = by_key[key]
                         if node.handler == "approval":
                             self._open_approval(run_id, node, ctx)
-                            continue
-                        self._set_node(run_id, node.key, status="running", started_at=now(),
-                                       attempts=node.attempts + 1)
-                        running[node.key] = asyncio.create_task(self._execute(run_id, node.key, ctx))
+                        else:
+                            self._open_wait(run_id, node, ctx)
+                    for key in chosen.start:
+                        node = by_key[key]
+                        if not self._claim_node(run_id, key, node.attempts + 1):
+                            continue  # another worker started it first
+                        running[key] = asyncio.create_task(self._execute(run_id, key, ctx))
+                    self._note_held(run_id, chosen.held)
 
                 if paused and not running:
                     self._finish(run_id, "paused", None, final=False)
@@ -302,6 +338,10 @@ class RunManager:
         if result.ok:
             if n["check"] == "merge":
                 self._set_run(run_id, work_ref="main")
+            if n["check"] == "requirements_baseline" and ctx["product"].get("door") == "new":
+                note = await asyncio.to_thread(self._expand_stories, run_id, ctx)
+                if note:
+                    await emit("info", note)
             self._set_node(run_id, key, status="passed", summary=result.summary, finished_at=now())
             await emit("info", f"Gate passed: {result.summary}")
             return
@@ -317,6 +357,14 @@ class RunManager:
             await emit("error", "Converge loop exhausted: no fix loops left, the run stops here")
 
     def _pick_harness(self, n: dict[str, Any], ctx: dict[str, Any]):
+        from .. import providers
+
+        picked = self._pick_harness_unchecked(n, ctx)
+        if refusal := providers.check(picked[1], ctx["org"]):  # the harness actually used, before every task
+            raise PermissionError(refusal)
+        return picked
+
+    def _pick_harness_unchecked(self, n: dict[str, Any], ctx: dict[str, Any]):
         wanted = (n["params"] or {}).get("harness")
         if wanted and wanted != ctx["harness_id"] and ctx["harness_id"] != "simulated":
             try:
@@ -362,21 +410,37 @@ class RunManager:
                      + "\n".join(f"- {p}" for p in problems)) if problems else None,
                 ]))
                 params = {**base_params, "feedback": feedback or None}
+                pinned = ((ctx["org"].get("models") or {}).get("pinned") or {})
+                if pinned.get(n["tier"]):  # reproducibility: an exact model version per tier from the Org Profile
+                    params["model_pin"] = pinned[n["tier"]]
+                tier = effective_tier(n["tier"], base_params.get("playbook"), self._spent(run_id), ctx["budget_usd"],
+                                      ctx["org"])
+                if tier != n["tier"] and loop_no == 1:
+                    await emit("warn", f"Budget routing: {n['tier']} → {tier} (over the Org Profile threshold)")
                 envelope = TaskEnvelope(
-                    node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=n["tier"],
+                    node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=tier,
                     instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"],
                     stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"], params=params,
                     extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
-                    **_deploy_scope(params, ctx), tenant=ctx["tenant"],
+                    **_deploy_scope({**params, "_node_key": key}, {**ctx, "run_id": run_id}), tenant=ctx["tenant"],
                 )
                 if loop_no > 1:
                     await emit("warn", f"Task loop {loop_no}/{TASK_LOOPS}: fixing {len(problems)} problem(s)")
+                from .. import promptlog
+                from ..harness import render_prompt
+
+                prompt_text = render_prompt(envelope)
+                model = params.get("model_pin") or promptlog.model_of(harness, tier)
                 try:
                     result = await harness.run(envelope, wt, emit)
                 except Exception as exc:
                     await emit("error", f"Harness error: {exc}")
                     self._fail_or_retry(run_id, key, f"Harness error: {exc}")
                     return
+                digest = await asyncio.to_thread(promptlog.record, ctx["tenant"], run_id, key, loop_no, harness_id,
+                                                 model, prompt_text, result.summary)
+                self._merge_params(run_id, key, {"prompt_sha256": digest, "model": model or harness_id,
+                                                 "harness_used": harness_id})
                 self._charge(run_id, key, result.cost_usd, n["tier"], simulated)
                 if self._stale(run_id, key):
                     await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")
@@ -407,6 +471,11 @@ class RunManager:
                     await asyncio.to_thread(workspace.remove_worktree, product_dir, wt, branch)
                     wt, branch = await asyncio.to_thread(workspace.create_worktree, product_dir, key, target)
                     continue
+                from .. import evidence as ev
+
+                proof = await asyncio.to_thread(ev.record, wt, n["owns"] or [], base_params.get("reads") or [],
+                                                await asyncio.to_thread(workspace.head, product_dir, target))
+                self._merge_params(run_id, key, {"evidence": proof})
                 self._set_node(run_id, key, status="passed", finished_at=now(),
                                summary=(f"Passed its checks on loop {loop_no}/{TASK_LOOPS}.\n" + summary)[:4000])
                 await emit("info", f"Done on loop {loop_no}/{TASK_LOOPS}{' (merged)' if merged else ''}: {n['title']}")
@@ -537,11 +606,20 @@ class RunManager:
             existing = s.scalar(select(Approval).where(Approval.run_id == run_id, Approval.node_key == node.key,
                                                        Approval.round == rnd))
             if existing is None:
-                s.add(Approval(run_id=run_id, node_key=node.key, title=node.title, round=rnd, evidence=evidence,
-                               approver_role=node.approver or "approver"))
+                existing = Approval(run_id=run_id, node_key=node.key, title=node.title, round=rnd, evidence=evidence,
+                                    approver_role=node.approver or "approver")
+                s.add(existing)
+                s.flush()
+            approval_id = existing.id
         self._set_node(run_id, node.key, status="waiting")
         emit_event(run_id, f"Waiting for approval ({node.approver}, round {rnd}): {node.title}", "warn", node.key)
         notify("approval", f"Approval needed ({node.approver}): {node.title} — {ctx['product']['name']}", run_id)
+        from .. import integrations
+
+        integrations.emit("approval.needed", {"run_id": run_id, "approval": approval_id, "node": node.key,
+                                              "title": node.title,
+                                              "approver_role": node.approver, "round": rnd,
+                                              "product": ctx["product"]["name"]}, ctx["tenant"])
 
     def _apply_approvals(self, run_id: int, nodes: list[Node]) -> None:
         waiting = {n.key: n for n in nodes if n.status == "waiting"}
@@ -578,11 +656,81 @@ class RunManager:
         while changed:
             changed = False
             for n in nodes:
-                if status[n.key] == "pending" and any(status.get(d) in ("failed", "skipped") for d in n.depends_on):
+                if status[n.key] == "pending" and scheduler.blocked_by_failure(n, status):
                     status[n.key] = "skipped"
                     n.status = "skipped"
                     changed = True
                     self._set_node(run_id, n.key, status="skipped", summary="Skipped: an upstream task failed")
+
+    def _expand_stories(self, run_id: int, ctx: dict[str, Any]) -> str | None:
+        """Frozen PRD -> one build task per story and lane (stories.py). Falls back to feature groups if unparsable."""
+        from .. import stories
+
+        prd = stories.load(Path(ctx["product_dir"]))
+        if prd is None or not prd.stories:
+            return "Story breakdown skipped: no stories found in the PRD; building by feature group"
+        if len(prd.stories) > stories.MAX_STORIES:
+            return f"Story breakdown skipped: {len(prd.stories)} stories (limit {stories.MAX_STORIES}); feature groups"
+        with session_scope() as s:
+            rows = list(s.scalars(select(Node).where(Node.run_id == run_id)))
+            builds = [r for r in rows if r.handler == "agent" and r.status == "pending"
+                      and (r.params or {}).get("playbook") == "build" and not (r.params or {}).get("story")]
+            if not builds:
+                return None
+            fields = ("key", "title", "wave", "lane", "role", "handler", "tier", "check", "approver", "required",
+                      "depends_on", "owns", "instructions", "params", "max_attempts")
+            dicts = [{f: getattr(r, f) for f in fields} for r in builds]
+            lanes = ["backend", *sorted({d["lane"] for d in dicts} - {"backend"})]
+            new, mapping = stories.expansion(prd, dicts, lanes)
+            for r in builds:
+                s.delete(r)
+            s.flush()
+            for d in new:
+                s.add(Node(run_id=run_id, **{k: v for k, v in d.items() if k in fields}, status="pending",
+                           attempts=0))
+            for r in rows:
+                if r in builds:
+                    continue
+                r.depends_on = stories.rewrite_refs(list(r.depends_on or []), mapping)
+                r.params = stories.rewrite_refs(dict(r.params or {}), mapping)
+        ctx["owns"].update({d["key"]: list(d["owns"] or []) for d in new})  # same-lane stories never overlap
+        missing = [x.id for x in prd.stories if not x.criteria.strip()]
+        note = (f"Story breakdown: {len(prd.stories)} stories x {len(lanes)} lane(s) = {len(new)} build tasks, "
+                "each with its acceptance criteria verbatim")
+        return note + (f"; stories without criteria: {', '.join(missing)}" if missing else "")
+
+    def _open_wait(self, run_id: int, node: Node, ctx: dict[str, Any]) -> None:
+        """A wait node (external dependency, review window): waits without a parallel slot until resolved."""
+        from .. import waits
+
+        outcome = waits.check(run_id, node, ctx)
+        if outcome is None:
+            if node.status != "waiting":
+                self._set_node(run_id, node.key, status="waiting")
+                emit_event(run_id, f"Waiting: {node.title}", "warn", node.key)
+            return
+        ok, summary = outcome
+        self._set_node(run_id, node.key, status="passed" if ok else "failed", finished_at=now(), summary=summary)
+        emit_event(run_id, f"{'Resolved' if ok else 'Failed'}: {node.title} — {summary}", "info" if ok else "error",
+                   node.key)
+
+    def _note_held(self, run_id: int, held: dict[str, str]) -> None:
+        """Say once why a ready task is not starting (lock, file overlap, parallel limit)."""
+        seen = self._held.setdefault(run_id, {})
+        for key, why in held.items():
+            if seen.get(key) != why and why != "parallel limit reached":
+                emit_event(run_id, f"Ready but held: {why}", "info", key)
+            seen[key] = why
+
+    @staticmethod
+    def _claim_node(run_id: int, key: str, attempt: int) -> bool:
+        """Atomic pending -> running (compare-and-set): only one worker can start a task."""
+        from sqlalchemy import update
+
+        with session_scope() as s:
+            result = s.execute(update(Node).where(Node.run_id == run_id, Node.key == key, Node.status == "pending")
+                               .values(status="running", started_at=now(), attempts=attempt))
+            return bool(getattr(result, "rowcount", 0))
 
     # ------------------------------------------------------------------ persistence helpers
 
@@ -629,6 +777,13 @@ class RunManager:
     def _nodes_status(run_id: int, key: str) -> str:
         with session_scope() as s:
             return s.scalar(select(Node.status).where(Node.run_id == run_id, Node.key == key)) or "pending"
+
+    @staticmethod
+    def _merge_params(run_id: int, key: str, extra: dict[str, Any]) -> None:
+        with session_scope() as s:
+            node = s.scalar(select(Node).where(Node.run_id == run_id, Node.key == key))
+            if node is not None:
+                node.params = {**(node.params or {}), **extra}
 
     @staticmethod
     def _set_node(run_id: int, key: str, **fields: Any) -> None:
@@ -688,8 +843,28 @@ class RunManager:
         emit_event(run_id, messages.get(status, status), "error" if status == "failed" else "info")
         if status in ("passed", "failed"):
             notify(f"run_{status}", messages[status], run_id)
+            from .. import integrations, tenancy
+
+            integrations.emit(f"run.{status}", {"run_id": run_id, "error": error},
+                              tenancy.run_tenant(run_id) or "default")
         if final and status in ("passed", "failed", "cancelled"):
             governance.on_run_finished(run_id, status)
+        if final and status in ("passed", "failed"):
+            self._retro(run_id)
+
+    @staticmethod
+    def _retro(run_id: int) -> None:
+        """Retro protocol (metrics.py): write the retro, escalate what crossed a limit. Never breaks a run."""
+        try:
+            from .. import evolution, metrics
+
+            path, rules = metrics.retro(run_id)
+            if path is not None:
+                emit_event(run_id, f"Retro written: {path.name}" + (f" — {len(rules)} escalation(s)" if rules else ""))
+            for rule in rules:
+                evolution.raise_proposal(run_id, rule)
+        except Exception:  # pragma: no cover - measurement must never fail a delivery
+            log.exception("retro failed for run %s", run_id)
 
 
 manager = RunManager()

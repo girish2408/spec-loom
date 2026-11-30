@@ -169,7 +169,33 @@ def run_benchmark(client: Any, harness: str, target: str, limit: int | None, tim
     return record
 
 
+PARITY_GAP = {"delivery_rate": 0.15, "first_time_gate_pass_rate": 0.20}  # max gap to the best harness
+
+
+def parity(records: list[dict]) -> dict:
+    """Compare the same ideas run on several harnesses: is any harness clearly worse than the best?"""
+    rows = [{"harness": r["meta"]["harness"], **r["summary"]} for r in records]
+    problems = []
+    for metric, gap in PARITY_GAP.items():
+        values = [row.get(metric) for row in rows if row.get(metric) is not None]
+        if not values:
+            continue
+        best = max(values)
+        problems += [f"{row['harness']}: {metric} {row[metric]} is more than {gap} below the best ({best})"
+                     for row in rows if row.get(metric) is not None and row[metric] < best - gap]
+    lines = ["# Harness parity", "", "| Harness | Delivery rate | Gates 1st time | Median cost | Median minutes |",
+             "|---|---|---|---|---|"]
+    lines += [f"| {r['harness']} | {r.get('delivery_rate')} | {r.get('first_time_gate_pass_rate')} | "
+              f"{r.get('median_cost_usd')} | {r.get('median_minutes')} |" for r in rows]
+    lines += ["", *([f"- ❌ {p}" for p in problems] or ["- ✅ every harness is within the parity gap"])]
+    return {"rows": rows, "problems": problems, "markdown": "\n".join(lines) + "\n"}
+
+
 def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "parity":  # python benchmarks/run.py parity a.json b.json ...
+        result = parity([json.loads(Path(f).read_text()) for f in sys.argv[2:]])
+        print(result["markdown"])
+        sys.exit(1 if result["problems"] else 0)
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--api", default="http://localhost:8000")
     p.add_argument("--token", default=None)

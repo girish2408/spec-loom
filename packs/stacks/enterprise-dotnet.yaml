@@ -1,6 +1,6 @@
 id: enterprise-dotnet
 name: Enterprise .NET + Angular
-description: Common corporate standard — .NET 8 Web API, Angular, SQL Server, native mobile.
+description: Common corporate standard — .NET 8 (LTS) Web API, Angular, SQL Server, native mobile. Terraform or Bicep; Helm on AKS.
 layers:
   web: { framework: "Angular 18 + TypeScript", ui: "Angular Material", tests: "Jest + Playwright" }
   mobile: { framework: "Swift/SwiftUI (iOS) + Kotlin/Compose (Android)", tests: "XCTest + Espresso" }

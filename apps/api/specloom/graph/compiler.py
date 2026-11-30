@@ -13,6 +13,12 @@ from ..intake import Intake
 
 SPEC = "docs/spec"
 FEATURES_PER_NODE = 3
+REVIEW_FOCUS = {
+    "correctness": "does the code do what every acceptance criterion and the contract say, including failure cases?",
+    "security": "injection, broken access control, secrets, unsafe dependencies, data exposure (OWASP Top 10:2025).",
+    "maintainability": "structure, naming, duplication, test quality, and whether a new engineer could change it safely.",
+}
+TIER_HOURS = {"frontier": 2.0, "standard": 1.0, "cheap": 0.5}
 FIX_LOOPS = 3  # converge loop: how often a failed gate may send work back (architecture.md §4.6)
 REVIEW_LOOPS = 5  # how often a reviewer may request changes at one approval (enterprise.md §6)
 
@@ -390,6 +396,16 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
                     ["t02.brd"], [f"{SPEC}/infra-plan.md"],
                     "Write infra-plan.md: resources, environments, cost estimate; only services the pack allows.",
                     sections={f"{SPEC}/infra-plan.md": ["## Resources", "## Cost"]}))
+    adr = _agent("T05", "t05.adr_challenge", "Adversarial review of the architecture decisions", 1, "design",
+                 "solution-architect", ["t05.architecture"], [f"{SPEC}/adr-challenge.md"],
+                 "Act as a sceptical principal engineer. For every ADR and decision sheet, argue the strongest case "
+                 "against the chosen option: hidden costs, failure modes, scale limits, lock-in, security, and a "
+                 "cheaper alternative. Check each claim against the vendor's official documentation and cite it. "
+                 f"Write {SPEC}/adr-challenge.md with one section per ADR ending 'Holds: yes' or 'Holds: no — <what "
+                 "must change>'. You may not edit the ADRs yourself.", tier="frontier",
+                 sections={f"{SPEC}/adr-challenge.md": ["## Challenges"]})
+    adr.params["playbook"] = "T05-challenge"
+    n.append(adr)
     w1 = [x.key for x in n if x.wave == 1]
     n.append(_gate("g.analyze", "Spec consistency check", 1, w1, "spec_consistency",
                    required_files=[f"{SPEC}/prd.md", f"{SPEC}/architecture.md", f"{SPEC}/threat-model.md"],
@@ -424,14 +440,20 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
     code_keys = [b.key for b in builds]
     n.extend(builds)
     review_harness = org.get("models", {}).get("review_harness")
-    n.append(_agent("T15", "t15.review", "Code review per lane", 3, "quality", "code-reviewer", code_keys,
-                    [f"{SPEC}/reviews/**"],
-                    "Review every lane's code against the contracts, guardrails and coding standards. Write one "
-                    "file per lane in docs/spec/reviews/<lane>.md listing findings, ending with a line "
-                    "'Verdict: APPROVED' or 'Verdict: CHANGES REQUESTED'.", tier="frontier"))
-    if review_harness:
-        n[-1].params["harness"] = review_harness  # independent model family reviews the builders' code
-    n.append(_gate("g.review", "Review verdicts", 3, ["t15.review"], "review_verdict",
+    reviewers = []
+    for focus, ask in REVIEW_FOCUS.items():
+        node = _agent("T15", f"t15.review.{focus}", f"Code review: {focus}", 3, "quality", "code-reviewer", code_keys,
+                      [f"{SPEC}/reviews/{focus}.md"],
+                      f"Read-only review with one focus: {ask} Review every lane's code against the contracts, "
+                      f"guardrails and coding standards. You may not change code. Write {SPEC}/reviews/{focus}.md "
+                      "listing findings (file:line, severity, why), ending with a line 'Verdict: APPROVED' or "
+                      "'Verdict: CHANGES REQUESTED'.", tier="frontier")
+        node.params["focus"] = focus
+        if review_harness:
+            node.params["harness"] = review_harness  # independent model family reviews the builders' code
+        reviewers.append(node)
+    n.extend(reviewers)
+    n.append(_gate("g.review", "Three independent review verdicts", 3, [r.key for r in reviewers], "review_verdict",
                    fix_targets=code_keys, max_loops=FIX_LOOPS))
     after_build = _l1_checkpoint(n, "a.build", "Approve build output", 3, ["g.review"], a, fix=code_keys) or "g.review"
 
@@ -445,8 +467,15 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
                    fix_targets=[*code_keys, "t16.e2e"], max_loops=FIX_LOOPS))
     n.append(_gate("g.security", "Security + policy scan", 4, [after_build], "security_scan",
                    fix_targets=code_keys, max_loops=FIX_LOOPS))
-    n.append(_approval("a.release", "Approve release", 4, ["g.trace", "g.tests", "g.security"], org, "release", a,
-                       fix=[*code_keys, "t16.e2e"]))
+    n.append(_gate("g.test_integrity", "Tests not weakened (none deleted or skipped, coverage kept)", 4, ["g.tests"],
+                   "test_integrity", fix_targets=[*code_keys, "t16.e2e"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.regression", "Anti-regression checklist", 4, ["g.tests"], "anti_regression",
+                   fix_targets=code_keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.goal", "No story silently dropped", 4, ["g.trace"], "goal_coverage",
+                   fix_targets=code_keys, max_loops=FIX_LOOPS))
+    n.append(_approval("a.release", "Approve release", 4,
+                       ["g.trace", "g.tests", "g.security", "g.test_integrity", "g.regression", "g.goal"], org,
+                       "release", a, fix=[*code_keys, "t16.e2e"]))
 
     # ---- Release (W5-W6): provision -> deploy -> verify resources -> verify live -> performance
     last = _release_tail(n, ["a.release", "g.infra_policy"], intake, stack, org, env, code_keys, numbered=True)
@@ -454,7 +483,8 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
                     [last], [f"{SPEC}/traceability.md", f"{SPEC}/release-notes.md", f"{SPEC}/runbook.md"],
                     "Map every story to code, tests and contract operations; list gaps; write release notes and the runbook.",
                     tier="cheap", sections={f"{SPEC}/traceability.md": ["## Traceability"]}))
-    n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["t19.converge"], "finalize", version="1.0.0"))
+    n.append(_gate("g.ledger", "Ledger is complete and untampered", 6, ["t19.converge"], "ledger_lint"))
+    n.append(_gate("g.done", "Finalize version 1.0.0", 6, ["g.ledger"], "finalize", version="1.0.0"))
     return n
 
 
@@ -466,8 +496,14 @@ def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str, env: d
     cr = intake.cr_ref or change_id.upper()
     n: list[NodeSpec] = []
     n.append(_gate("g.baseline_intact", "Requirements still match the baseline", 0, [], "baseline_intact"))
-    first = "w0.reproduce" if is_bug else "w0.clarify"
-    if is_bug:
+    modern = intake.change_type == "modernize"
+    first = "w0.reproduce" if is_bug else ("w0.characterize" if modern else "w0.clarify")
+    if modern:
+        n.append(NodeSpec("w0.characterize", f"{cr} · Characterization tests before modernising", 0, "qa", "qa",
+                          "agent", ["g.baseline_intact"], ["tests/characterization/**"],
+                          "Lock today's behaviour with characterization tests (same inputs, same outputs) before any "
+                          "code is modernised.", params={"playbook": "AD-characterize"}))
+    elif is_bug:
         n.append(NodeSpec("w0.reproduce", f"{cr} · Reproduce with a failing test", 0, "qa", "qa", "agent",
                           ["g.baseline_intact"], ["tests/regression/**"],
                           "Write a regression test that fails because of this bug."))
@@ -483,21 +519,41 @@ def _graph_change(intake: Intake, stack: dict, org: dict, change_id: str, env: d
     n.append(NodeSpec("w1.impact", f"{cr} · Impact analysis", 1, "architecture", "architect", "agent", [first],
                       [f"{SPEC}/changes/{change_id}-impact.md"],
                       "List the files, contracts and lanes this change touches and the tests that must be re-run."))
-    build_deps = ["w1.delta", "w1.impact"]
+    n.append(_gate("g.delta", f"{cr} · Delta spec is well-formed", 1, ["w1.delta"], "delta_spec",
+                   delta=f"{SPEC}/changes/{change_id}.md", fix_targets=["w1.delta"], max_loops=FIX_LOOPS))
+    n.append(_gate("g.owners", f"{cr} · Code owners for the impacted paths", 1, ["w1.impact"], "impact_owners",
+                   impact=f"{SPEC}/changes/{change_id}-impact.md", out=f"{SPEC}/changes/{change_id}-owners.md"))
+    build_deps = ["g.delta", "g.owners"]
     if not is_bug:  # change control: scope is approved before any code is written
         n.append(_approval("a.cr", f"Approve change request {cr} (delta + impact)", 1, build_deps, org,
                            "change_request", a, fix=build_deps))
         build_deps = ["a.cr"]
-    builds = _build_nodes(lanes, intake, stack, build_deps, 3, "Fix" if is_bug else "Implement", "w3")
+    verb = "Fix" if is_bug else ("Modernize" if modern else "Implement")
+    builds = _build_nodes(lanes, intake, stack, build_deps, 3, verb, "w3")
+    if modern and intake.modernize_to:
+        for b in builds:
+            b.params["playbook"] = f"MOD-{intake.modernize_to}"
     n.extend(builds)
     keys = [b.key for b in builds]
     n.append(_gate("g.tests", "Full test suite (regression included)", 4, keys, "test_suite",
                    lanes=lanes, fix_targets=keys, max_loops=FIX_LOOPS))
     n.append(_gate("g.security", "Security + policy scan", 4, keys, "security_scan", fix_targets=keys, max_loops=FIX_LOOPS))
-    merge_deps = ["g.tests", "g.security"]
+    n.append(_gate("g.test_integrity", "Tests not weakened (none deleted or skipped, coverage kept)", 4, ["g.tests"],
+                   "test_integrity", fix_targets=keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.regression", "Anti-regression checklist", 4, ["g.tests"], "anti_regression",
+                   fix_targets=keys, max_loops=FIX_LOOPS))
+    merge_deps = ["g.tests", "g.security", "g.test_integrity", "g.regression"]
+    if intake.programme:
+        n.append(_gate("g.cross_contracts", "Other repos in the programme still work", 4, ["g.tests"],
+                       "cross_contracts", programme=intake.programme, fix_targets=keys, max_loops=FIX_LOOPS))
+        merge_deps.append("g.cross_contracts")
     if not is_bug:
         n.append(_approval("a.merge", "Approve feature merge", 4, merge_deps, org, "feature_merge", a, fix=keys))
         merge_deps = ["a.merge"]
+    if intake.deliver_as == "pull_request":  # someone else's repository: hand the change over as a PR
+        n.append(_gate("g.pr", f"{cr} · Open the pull request", 5, merge_deps, "pull_request", cr=cr,
+                       pr_title=f"{cr}: {intake.name}"[:200]))
+        return n
     n.append(_gate("g.merge", "Auto-merge when all tests pass" if is_bug else "Merge to main", 5, merge_deps, "merge"))
     last = _release_tail(n, ["g.merge"], intake, stack, org, env, keys, numbered=False, perf=False, provision=False)
     n.append(_gate("g.done", f"Re-baseline + bump spec version ({cr})", 6, [last], "finalize", bump=True, cr=cr))
@@ -590,6 +646,49 @@ def _apply_portability(nodes: list[NodeSpec], intake: Intake, env: dict[str, Any
             node.depends_on.append("g.portable")
 
 
+def _graph_adopt_in_place(intake: Intake, stack: dict, org: dict) -> list[NodeSpec]:
+    """Adopt without migrating: the app stays where and what it is. SpecLoom writes the missing spec and the
+    characterization tests into the repository itself and hands them over as a pull request."""
+    a = intake.autonomy
+    n: list[NodeSpec] = [_gate("g.baseline", "Security + prompt-injection scan of the repository", 0, [],
+                               "source_scan", in_place=True)]
+    n += [
+        NodeSpec("w0.stack", "Detect current stack and structure", 0, "architecture", "analyst", "agent", ["g.baseline"],
+                 [f"{SPEC}/assessment/stack.md"], "Inventory the app: languages, frameworks, structure, how it is "
+                 "built, tested and deployed today.", tier="cheap"),
+        NodeSpec("w0.coverage", "Measure existing tests", 0, "qa", "qa", "agent", ["g.baseline"],
+                 [f"{SPEC}/assessment/tests.md"], "Inventory existing tests and estimate coverage.", tier="cheap"),
+    ]
+    base = ["w0.stack", "w0.coverage"]
+    reverse = [
+        NodeSpec("w1.reverse", "Reverse-spec: PRD from code", 1, "product", "pm", "agent", base, [f"{SPEC}/prd.md"],
+                 "Write prd.md describing what the app does today, feature by feature (F01..), with stories."),
+        NodeSpec("w1.api", "Reverse-spec: API contract", 1, "architecture", "architect", "agent", base,
+                 [f"{SPEC}/contracts/openapi.yaml"], "Derive the OpenAPI contract from the existing routes."),
+        NodeSpec("w1.schema", "Reverse-spec: data schema", 1, "backend", "data-engineer", "agent", base,
+                 [f"{SPEC}/contracts/schema.sql"], "Derive the data schema from models and migrations."),
+        NodeSpec("w1.characterize", "Characterization tests", 1, "qa", "qa", "agent", base,
+                 ["tests/characterization/**"], "Write tests that lock the app's current behaviour. They must pass "
+                 "against the code as it is: do not change application code."),
+    ]
+    n += reverse
+    n.append(NodeSpec("w1.gap", "Gap report vs company standards (no migration)", 1, "architecture", "architect",
+                      "agent", [r.key for r in reverse], [f"{SPEC}/gap-plan.md"],
+                      "List the gaps against the Org Profile and guardrails, ranked by risk, each with the change "
+                      "request that would close it. Do not plan a rewrite.", tier="frontier"))
+    keys = [r.key for r in reverse] + ["w1.gap"]
+    n.append(_gate("g.analyze", "Spec consistency check", 1, ["w1.gap"], "spec_consistency",
+                   required_files=[f"{SPEC}/prd.md", f"{SPEC}/gap-plan.md"], fix_targets=keys, max_loops=FIX_LOOPS))
+    n.append(_gate("g.tests", "Characterization tests pass against today's code", 2, ["g.analyze"], "test_suite",
+                   lanes=list(stack.get("lanes", {}).keys()), fix_targets=["w1.characterize"], max_loops=FIX_LOOPS))
+    n.append(_approval("a.adopt", "Approve the spec and tests to hand over", 2, ["g.tests"], org, "gap_plan", a,
+                       fix=keys))
+    n.append(_baseline_gate(["a.adopt"], org))
+    n.append(_gate("g.pr", "Open the pull request", 3, ["g.req_baseline"], "pull_request", cr="ADOPT",
+                   pr_title=f"SpecLoom: spec and characterization tests for {intake.name}"[:200]))
+    return n
+
+
 def _graph_adopt(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> list[NodeSpec]:
     a = intake.autonomy
     lanes = build_lanes(intake, stack)
@@ -667,8 +766,13 @@ def compile_graph(
         nodes = _graph_replatform(intake, stack, org, change_id, env)
     elif intake.door == "change":
         nodes = _graph_change(intake, stack, org, change_id, env)
+    elif intake.adopt_mode == "in_place":
+        nodes = _graph_adopt_in_place(intake, stack, org)
     else:
         nodes = _graph_adopt(intake, stack, org, env)
+    external_waits(nodes, intake)
+    human_lanes(nodes, intake)
+    platform_templates(nodes, org, intake.deploy_target)
     apply_playbooks(nodes, org, {"product": intake.name, "change_id": change_id, "cloud": env["cloud"]["name"],
                                  "region": _region(intake, env)}, lessons)
     if intake.cloud_decision == "deferred" or intake.change_type == "replatform":
@@ -676,8 +780,114 @@ def compile_graph(
     if intake.autonomy == "L0":
         nodes = _signoff_every_task(nodes)
     attach_review_guides(nodes, org)
+    schedule_hints(nodes)
     validate(nodes)
     return nodes
+
+
+RELEASE_POINTS = ("a.release", "g.pr", "g.merge", "a.merge")
+
+
+def external_waits(nodes: list[NodeSpec], intake: Intake) -> None:
+    """External dependencies wait (no slot) in parallel with the build; the release point waits for them."""
+    if not intake.external_dependencies:
+        return
+    keys = []
+    for i, dep in enumerate(intake.external_dependencies, 1):
+        ask_id = str(dep.get("ask_id") or f"EXT-{i:03d}")
+        key = f"x.{ask_id.lower()}"
+        nodes.append(NodeSpec(key, f"{ask_id} · {dep.get('title', 'External dependency')}"[:220], 2, "governance",
+                              "external", "wait", [], [], "Waiting for another team (fixed asks, proven by checks).",
+                              params={"wait": "external", "ask_id": ask_id, "title": dep.get("title"),
+                                      "owner": dep.get("owner", "the providing team"), "asks": dep.get("asks") or [],
+                                      "estimate_h": float(dep.get("lead_time_h", 24))}))
+        keys.append(key)
+    target = next((n for p in RELEASE_POINTS for n in nodes if n.key == p), None)
+    if target is not None:
+        target.depends_on = [*target.depends_on, *keys]
+
+
+def human_lanes(nodes: list[NodeSpec], intake: Intake) -> None:
+    """Hybrid delivery: build tasks in these lanes are done by people. They wait (no agent, no slot) until the
+    assignee marks them done; the same gates (tests, review, security) then check their work."""
+    lanes = set(intake.human_lanes)
+    if not lanes:
+        return
+    for node in nodes:
+        if node.handler == "agent" and node.params.get("playbook") == "build" and node.lane in lanes:
+            node.handler = "wait"
+            node.params.update({"wait": "human", "assignee": f"{node.lane} team",
+                                "estimate_h": node.params.get("estimate_h", 4.0) * 4})
+            node.title = f"👤 {node.title}"[:220]
+
+
+CI_TEMPLATES = {"azure": ("azure-pipelines.yml", "ci-azure-pipelines.yml"), "gitlab": (".gitlab-ci.yml", "ci-gitlab.yml")}
+KUBERNETES_TARGETS = {"aks", "eks"}
+
+
+def platform_templates(nodes: list[NodeSpec], org: dict[str, Any], deploy_target: str) -> None:
+    """The infra task gets the company's CI system and, on Kubernetes, the Helm chart guide."""
+    ci = str((org.get("standards") or {}).get("ci", "github")).lower()
+    for node in nodes:
+        if playbook_id(node) not in ("T11",) and node.key != "w3.infra":
+            continue
+        extra = dict(node.params.get("extra_templates") or {})
+        if ci in CI_TEMPLATES:
+            target, name = CI_TEMPLATES[ci]
+            extra[target] = name
+            node.instructions += (f"\n\nThe company uses {ci} for CI: write {target} (not GitHub Actions workflows), "
+                                  "with the same lint, test and security steps.")
+        if deploy_target in KUBERNETES_TARGETS:
+            extra["deploy/helm/README.md"] = "helm-chart.md"
+            node.instructions += "\n\nThe target is Kubernetes: write the Helm chart in deploy/helm/<product>/."
+        if extra:
+            node.params["extra_templates"] = extra
+
+
+def schedule_hints(nodes: list[NodeSpec]) -> None:
+    """Estimates for the critical path, and named locks for work that must never run twice at once."""
+    for node in nodes:
+        p = node.params
+        if node.handler == "agent":
+            p.setdefault("estimate_h", TIER_HOURS.get(node.tier, 1.0))
+        elif node.handler == "gate":
+            p.setdefault("estimate_h", 0.25 if node.check in ("test_suite", "security_scan", "dast", "perf") else 0.1)
+        locks = set(p.get("locks") or [])
+        if p.get("playbook") == "build" and p.get("lane"):
+            locks.add(f"write:{p['lane']}")  # tasks in one lane write the same tree: one at a time
+        if node.check == "merge":
+            locks.add("merge")  # merges are serialized
+        if p.get("environment") and (node.handler == "agent" or node.check in ("infra_verify", "infra_gone")):
+            locks.add(f"deploy:{p['environment']}")  # one deployment per environment at a time
+        if locks:
+            p["locks"] = sorted(locks)
+
+
+def overlapping_packages(nodes: list[NodeSpec]) -> list[str]:
+    """Work packages that could run at the same time and write the same files, without a shared lock."""
+    from ..runner.engine import globs_overlap
+
+    by_key = {n.key: n for n in nodes}
+    ancestors: dict[str, set[str]] = {}
+
+    def anc(key: str) -> set[str]:
+        if key not in ancestors:
+            ancestors[key] = set()
+            for d in by_key[key].depends_on:
+                ancestors[key] |= {d} | anc(d)
+        return ancestors[key]
+
+    writers = [n for n in nodes if n.handler == "agent" and n.owns]
+    clashes = []
+    for i, a in enumerate(writers):
+        for b in writers[i + 1:]:
+            if a.key in anc(b.key) or b.key in anc(a.key):
+                continue
+            if set(a.params.get("locks") or []) & set(b.params.get("locks") or []):
+                continue
+            if globs_overlap(a.owns, b.owns):
+                clashes.append(f"{a.key} and {b.key} both write {sorted(set(a.owns) | set(b.owns))[:3]}")
+    return clashes
 
 
 def validate(nodes: list[NodeSpec]) -> None:
@@ -707,6 +917,10 @@ def validate(nodes: list[NodeSpec]) -> None:
                 queue.append(child)
     if seen != len(nodes):
         raise ValueError("Task graph contains a cycle")
+    clashes = overlapping_packages(nodes)
+    if clashes:
+        raise ValueError("Work packages overlap (they could write the same files at the same time): "
+                         + "; ".join(clashes[:5]))
 
 
 def to_dot(nodes: list[NodeSpec], goal: str, budget_usd: float) -> str:
@@ -773,11 +987,22 @@ def apply_playbooks(nodes: list[NodeSpec], org: dict[str, Any] | None, values: d
                  "environment": str(node.params.get("environment") or values.get("environment", ""))}
         out = playbooks.render(lib, doc, node.instructions, local, node.role)
         node.instructions = out.instructions
+        for target, name in (node.params.get("extra_templates") or {}).items():
+            tpl = lib.templates.get(name)
+            if tpl is not None:  # chosen by the Org Profile / deploy target (CI system, Helm chart)
+                lang = "yaml" if name.endswith((".yml", ".yaml")) else "markdown"
+                node.instructions += (f"\n\n## Template for `{target}`\nFollow this structure and replace every "
+                                      f"<placeholder>.\n\n```{lang}\n{playbooks.fill(tpl.body, local)}\n```")
         if out.role:
             node.role = out.role
         if out.sections:
             node.params["sections"] = {**(node.params.get("sections") or {}), **out.sections}
-        node.params.update({"playbook": doc.id, "playbook_source": doc.source, "done_when": out.done_when})
+        routed = ((org or {}).get("models") or {}).get("routing", {}).get(doc.id)
+        if routed in ("frontier", "standard", "cheap"):  # Org Profile model routing per playbook
+            node.tier = routed
+        node.params.update({"playbook": doc.id, "playbook_source": doc.source, "done_when": out.done_when,
+                            "exit_verification": out.exit_verification, "reads": out.reads,
+                            "playbook_version": playbooks.fingerprint(doc)})
         _apply_lessons(node, doc.id, lessons or [], org)
 
 

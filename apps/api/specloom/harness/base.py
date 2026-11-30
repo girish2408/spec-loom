@@ -48,6 +48,46 @@ class HarnessAdapter(Protocol):
     async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult: ...
 
 
+def core_rules() -> list[dict[str, Any]]:
+    """packs/core-rules.yaml: the single source of the rules every task receives."""
+    import yaml
+
+    from ..config import get_settings
+
+    path = get_settings().packs_dir / "core-rules.yaml"
+    if path.is_file():
+        return list((yaml.safe_load(path.read_text("utf-8")) or {}).get("rules", []))
+    return []
+
+
+def _guard_text(task: TaskEnvelope) -> str:
+    guard = (task.guardrails or {}).get("sandbox_guard") or {}
+    rules = list(guard.get("deny") or [])
+    if not getattr(task, "docker_access", None):
+        rules += list(guard.get("deny_without_deploy_access") or [])
+    return "".join(f"  - {r}\n" for r in rules) or "  - (none beyond the rules below)\n"
+
+
+def _locale_rules(locales: list[str]) -> str:
+    """Languages the product's UI must support; right-to-left rules when Arabic (or another RTL language) is in."""
+    rtl = [x for x in locales if x.split("-")[0] in ("ar", "he", "fa", "ur")]
+    text = f"Languages: {', '.join(locales)} — every user-facing string comes from a translation file, none hard-coded."
+    if rtl:
+        text += (" Right-to-left: set lang and dir=\"rtl\" per locale; use CSS logical properties (margin-inline-start, "
+                 "padding-inline-end, text-align: start), mirror directional icons and layouts, keep numbers, codes and "
+                 "Latin brand names left-to-right inside RTL text (bdi / unicode-bidi: isolate), use a font with full "
+                 "Arabic coverage, and format dates, numbers and currency with the locale (Intl / ICU). End-to-end "
+                 "tests run in every locale; screenshots for RTL screens are part of the UX review.")
+    return text
+
+
+def constitution_brief() -> str:
+    rules = core_rules()
+    if not rules:
+        return CONSTITUTION_BRIEF
+    return "".join(f"- {' '.join(str(r['rule']).split())}\n" for r in rules)
+
+
 CONSTITUTION_BRIEF = """\
 - The spec in docs/spec/ is the source of truth. Read it before you change code.
 - Ask, don't guess: if something is unclear, record an assumption in docs/spec/assumptions.md and continue.
@@ -116,13 +156,16 @@ Features in scope for this task:
 {chr(10).join('  - ' + o for o in task.owns) or '  - (read-only task)'}
 {('# Read-only reference folders' + chr(10) + extra) if extra else ''}
 
+# Commands you must not run (sandbox guard policy)
+{_guard_text(task)}
 # Non-negotiable rules
-{CONSTITUTION_BRIEF}
+{constitution_brief()}
 # Company guardrails ({task.guardrails.get('name', task.guardrails.get('id'))})
 Security standard: {security.get('standard', 'n/a')}; secrets: {security.get('secrets', 'env')};
 auth: {security.get('auth', 'n/a')}; data residency: {security.get('data_residency', 'n/a')};
 cloud: {cloud.get('provider', 'any')} regions={cloud.get('allowed_regions', [])}.
 Org standards: test coverage >= {standards.get('test_coverage_min', 80)}%, accessibility {standards.get('accessibility', 'WCAG 2.1 AA')}.
+{_locale_rules(standards.get('locales') or ['en'])}
 
 {steering}
 
