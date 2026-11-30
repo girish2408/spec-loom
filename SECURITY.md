@@ -33,7 +33,7 @@ acknowledgement within 3 business days.
   makes the worker equivalent to root on the host.
 - Sandboxes have network egress by default (agents install packages and call model APIs). Put them on a restricted
   network (`SPECLOOM_SANDBOX_NETWORK`) with an egress proxy to allow-list destinations.
-- `SPECLOOM_AUTH=none` and `SPECLOOM_SANDBOX=local` exist for development only; the portal shows red warnings when
+- `SPECLOOM_AUTH=none` (which also needs `SPECLOOM_ALLOW_NO_AUTH=1`) and `SPECLOOM_SANDBOX=local` exist for development only; the portal shows red warnings when
   either is active.
 - Only deploy steps (playbooks T17, OP-rollback, OP-destroy) receive cloud credentials; every other task, including
   those that read untrusted source code, gets the model key alone.

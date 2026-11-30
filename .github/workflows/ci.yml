@@ -70,8 +70,9 @@ jobs:
       - name: Release image (portal + API + worker) starts and serves the portal
         run: |
           docker build -t spec-loom:ci .
-          docker run -d --name sl -p 8000:8000 -e SPECLOOM_AUTH=none spec-loom:ci
-          for i in $(seq 1 30); do curl -fsS localhost:8000/health && break; sleep 2; done
+          docker run -d --name sl -p 8000:8000 -e SPECLOOM_AUTH=none -e SPECLOOM_ALLOW_NO_AUTH=1 spec-loom:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8000/health && break; sleep 2; done || true
+          curl -fsS localhost:8000/health || { docker logs sl; exit 1; }
           curl -fsS localhost:8000/ | grep -q "<html"
           curl -fsS localhost:8000/api/meta | grep -q harnesses
           docker logs sl | tail -20
