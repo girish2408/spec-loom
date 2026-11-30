@@ -486,6 +486,25 @@ def node_action(run_id: int, key: str, body: NodeAction, who: Principal = Depend
     return result
 
 
+class AdminGrant(BaseModel):
+    reason: str = Field(min_length=10, max_length=2000)
+
+
+@app.post("/runs/{run_id}/nodes/{key}/admin-identity")
+def grant_admin_identity(run_id: int, key: str, body: AdminGrant, who: Principal = Depends(architect)) -> dict:
+    """Let one task use the admin identity (ADMIN_* credentials). Written to the ledger as an approved Decision."""
+    from . import identity
+
+    detail = service.get_run_detail(run_id)
+    if detail is None or not who.can_see(tenancy.run_tenant(run_id)):
+        raise HTTPException(404, "Run not found")
+    if not any(n["key"] == key for n in detail["nodes"]):
+        raise HTTPException(404, "Task not found")
+    ref = identity.grant_admin(detail["project"]["workspace_path"], run_id, key, who.subject, body.reason)
+    audit.record(who.subject, "identity.admin_granted", f"run:{run_id}/{key}", {"reason": body.reason, "ref": ref})
+    return {"ref": ref}
+
+
 class SliceRequest(BaseModel):
     stories: list[str] = Field(min_length=1, max_length=200)
     reason: str = Field(min_length=3, max_length=2000)
@@ -849,6 +868,33 @@ def integration_links(prefix: str = "", who: Principal = Depends(viewer)) -> lis
     from . import integrations
 
     return integrations.links(who.tenant, prefix)
+
+
+@app.get("/audit/export")
+def audit_export(since_id: int = 0, format: str = "jsonl", who: Principal = Depends(admin)):  # noqa: A002
+    """Audit entries after `since_id`, as JSON lines or CEF, for a SIEM that pulls."""
+    from . import siem
+
+    if format not in ("jsonl", "cef"):
+        raise HTTPException(422, "format is jsonl or cef")
+    events = siem.export(since_id, tenant=None if who.platform else who.tenant)
+    lines = [siem.to_cef(e) if format == "cef" else json.dumps(e) for e in events]
+    audit.record(who.subject, "audit.export", f"since:{since_id}", {"count": len(events), "format": format})
+    return PlainTextResponse("\n".join(lines) + ("\n" if lines else ""), media_type="text/plain")
+
+
+@app.get("/chargeback")
+def chargeback(month: str, format: str = "json", who: Principal = Depends(admin)):  # noqa: A002
+    """Spend per organisation, cost centre, project and harness for one month (YYYY-MM); format json or csv."""
+    from . import chargeback as cb
+
+    try:
+        rows = cb.report(month, None if who.platform else who.tenant)
+    except ValueError as exc:
+        raise HTTPException(422, "month is YYYY-MM") from exc
+    if format == "csv":
+        return PlainTextResponse(cb.to_csv(rows), media_type="text/csv")
+    return {"month": month, "rows": rows, "total_usd": round(sum(r["spent_usd"] for r in rows), 2)}
 
 
 class DelegationBody(BaseModel):

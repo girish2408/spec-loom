@@ -140,7 +140,11 @@ def names(tenant: str = "default") -> list[str]:
 
 
 def get(name: str, tenant: str = "default") -> str | None:
-    """Worker only: decrypt one key."""
+    """Worker only: one key, from the configured backend (secret_backends.py) or the sealed store."""
+    from . import secret_backends
+
+    if secret_backends.backend() != "sealed":
+        return secret_backends.get(name, tenant)
     with session_scope() as s:
         row = s.scalar(select(Secret).where(Secret.tenant == tenant, Secret.name == name))
         blob = row.ciphertext if row else None

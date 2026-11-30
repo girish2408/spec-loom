@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: {{ include "specloom.name" . }}-worker, labels: {{- include "specloom.labels" . | nindent 4 }} }
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: worker } }
+  template:
+    metadata:
+      labels: {{- include "specloom.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations: { checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }} }
+    spec:
+      serviceAccountName: {{ include "specloom.name" . }}
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "specloom.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "specloom.worker"]
+          env:
+            - { name: DOCKER_HOST, value: "tcp://{{ include "specloom.name" . }}-sandbox:2376" }
+            - { name: DOCKER_TLS_VERIFY, value: "1" }
+            - { name: DOCKER_CERT_PATH, value: /certs/client }
+            - { name: SPECLOOM_WORKSPACE, value: /workspace }
+            - { name: SPECLOOM_SANDBOX_IMAGE, value: "{{ .Values.sandboxImage }}:{{ .Values.image.tag | default .Chart.AppVersion }}" }
+          envFrom:
+            - configMapRef: { name: {{ include "specloom.name" . }}-config }
+            - secretRef: { name: {{ .Values.existingSecret }} }
+            - secretRef: { name: {{ .Values.workerSecret }}, optional: true }
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - { name: workspace, mountPath: /workspace }
+            - { name: certs, mountPath: /certs/client, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: workspace, persistentVolumeClaim: { claimName: {{ include "specloom.name" . }}-workspace } }
+        - { name: certs, secret: { secretName: {{ include "specloom.name" . }}-sandbox-client-certs, optional: true } }
+        - { name: tmp, emptyDir: { sizeLimit: 10Gi } }
+{{- if .Values.worker.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: {{ include "specloom.name" . }}-worker }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ include "specloom.name" . }}-worker }
+  minReplicas: {{ .Values.worker.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.worker.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ .Values.worker.autoscaling.targetCPUUtilizationPercentage }} } }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 600, policies: [{ type: Pods, value: 1, periodSeconds: 300 }] }
+{{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: {{ include "specloom.name" . }}-workspace, annotations: { helm.sh/resource-policy: keep } }
+spec:
+  accessModes: [{{ .Values.workspace.accessMode }}]
+  {{- with .Values.workspace.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.workspace.storage }} } }

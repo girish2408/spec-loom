@@ -23,6 +23,17 @@ log = logging.getLogger("specloom.worker")
 HEARTBEAT_STALE_S = 30
 
 
+def _housekeeping() -> None:
+    """SIEM delivery and retention (siem.py, promptlog.py). Never raises into the worker loop."""
+    from . import promptlog, siem
+
+    for job in (siem.push_pending, siem.retention, promptlog.purge):
+        try:
+            job()
+        except Exception:  # noqa: BLE001 - logged; retried next minute
+            log.exception("housekeeping job %s failed", job.__name__)
+
+
 def enqueue(run_id: int, action: str, actor: str) -> None:
     with session_scope() as s:
         s.add(RunCommand(run_id=run_id, action=action, created_by=actor))
@@ -193,6 +204,7 @@ async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
     evolve_every = float(os.environ.get("SPECLOOM_EVOLUTION_HOURS", "24")) * 3600
     last_evolve = asyncio.get_running_loop().time() - evolve_every + 120  # first scan two minutes after start
     last_outbox = 0.0
+    last_siem = 0.0
     while not stop.is_set():
         now_s = asyncio.get_running_loop().time()
         if now_s - last_status > 10:
@@ -206,6 +218,9 @@ async def run_worker(stop: asyncio.Event, poll_s: float = 0.4) -> None:
             from . import integrations
 
             asyncio.get_running_loop().run_in_executor(None, integrations.deliver_pending)
+        if now_s - last_siem > 60:  # audit -> SIEM, then retention (daily-ish; cheap when nothing is due)
+            last_siem = now_s
+            asyncio.get_running_loop().run_in_executor(None, _housekeeping)
         if evolve_every > 0 and now_s - last_evolve > evolve_every:
             last_evolve = now_s
             from . import evolution  # framework proposals from lessons, gates and review dates (evolution.md)

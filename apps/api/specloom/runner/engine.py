@@ -33,6 +33,17 @@ log = logging.getLogger("specloom.runner")
 
 TASK_LOOPS = max(1, int(os.environ.get("SPECLOOM_TASK_LOOPS", "3")))
 TIER_ESTIMATE_USD = {"frontier": 1.50, "standard": 0.80, "cheap": 0.10}
+PROTECTED_PLAYBOOKS = {"T05", "T05-challenge", "T06", "T15"}  # architecture, threat model, review keep their tier
+DOWNGRADE = {"frontier": "standard", "standard": "cheap"}
+
+
+def effective_tier(tier: str, playbook: str | None, spent: float, budget: float, org: dict[str, Any]) -> str:
+    """Budget-aware routing: past `models.downgrade_at` (default 80%) of the budget, step a tier down, except for
+    the tasks where quality matters most."""
+    share = float(((org or {}).get("models") or {}).get("downgrade_at", 0.8))
+    if budget <= 0 or spent / budget < share or (playbook or "") in PROTECTED_PLAYBOOKS:
+        return tier
+    return DOWNGRADE.get(tier, tier)
 _seq_lock = threading.Lock()
 
 try:  # optional OpenTelemetry (enterprise.md §7)
@@ -91,7 +102,16 @@ def _deploy_scope(params: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]
         cloud = packs.get_cloud(ctx["product"].get("deploy_target") or "local")
     except packs.PackError:
         return {"credentials": [], "docker_access": False}
-    return {"credentials": deploy_env(cloud), "docker_access": bool(cloud.get("docker_access"))}
+    creds = deploy_env(cloud)
+    if params.get("identity") == "admin":  # e.g. creating the landing zone; needs an approved ledger Decision
+        from ..identity import admin_granted
+
+        if not admin_granted(ctx["product_dir"], ctx.get("run_id"), params.get("_node_key", "")):
+            raise PermissionError("This task asks for the admin identity, which needs an approved Decision in the "
+                                  "ledger (Run → task → Grant admin identity). It runs as the deploy identity "
+                                  "otherwise.")
+        creds = [f"ADMIN_{c}" for c in creds]
+    return {"credentials": creds, "docker_access": bool(cloud.get("docker_access"))}
 
 
 class RunManager:
@@ -328,6 +348,14 @@ class RunManager:
             await emit("error", "Converge loop exhausted: no fix loops left, the run stops here")
 
     def _pick_harness(self, n: dict[str, Any], ctx: dict[str, Any]):
+        from .. import providers
+
+        picked = self._pick_harness_unchecked(n, ctx)
+        if refusal := providers.check(picked[1], ctx["org"]):  # the harness actually used, before every task
+            raise PermissionError(refusal)
+        return picked
+
+    def _pick_harness_unchecked(self, n: dict[str, Any], ctx: dict[str, Any]):
         wanted = (n["params"] or {}).get("harness")
         if wanted and wanted != ctx["harness_id"] and ctx["harness_id"] != "simulated":
             try:
@@ -373,21 +401,34 @@ class RunManager:
                      + "\n".join(f"- {p}" for p in problems)) if problems else None,
                 ]))
                 params = {**base_params, "feedback": feedback or None}
+                tier = effective_tier(n["tier"], base_params.get("playbook"), self._spent(run_id), ctx["budget_usd"],
+                                      ctx["org"])
+                if tier != n["tier"] and loop_no == 1:
+                    await emit("warn", f"Budget routing: {n['tier']} → {tier} (over the Org Profile threshold)")
                 envelope = TaskEnvelope(
-                    node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=n["tier"],
+                    node_key=key, title=n["title"], role=n["role"], lane=n["lane"], tier=tier,
                     instructions=n["instructions"], owns=n["owns"] or [], product=ctx["product"],
                     stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"], params=params,
                     extra_dirs=[ctx["source_dir"]] if ctx["source_dir"] else [],
-                    **_deploy_scope(params, ctx), tenant=ctx["tenant"],
+                    **_deploy_scope({**params, "_node_key": key}, {**ctx, "run_id": run_id}), tenant=ctx["tenant"],
                 )
                 if loop_no > 1:
                     await emit("warn", f"Task loop {loop_no}/{TASK_LOOPS}: fixing {len(problems)} problem(s)")
+                from .. import promptlog
+                from ..harness import render_prompt
+
+                prompt_text = render_prompt(envelope)
+                model = promptlog.model_of(harness, n["tier"])
                 try:
                     result = await harness.run(envelope, wt, emit)
                 except Exception as exc:
                     await emit("error", f"Harness error: {exc}")
                     self._fail_or_retry(run_id, key, f"Harness error: {exc}")
                     return
+                digest = await asyncio.to_thread(promptlog.record, ctx["tenant"], run_id, key, loop_no, harness_id,
+                                                 model, prompt_text, result.summary)
+                self._merge_params(run_id, key, {"prompt_sha256": digest, "model": model or harness_id,
+                                                 "harness_used": harness_id})
                 self._charge(run_id, key, result.cost_usd, n["tier"], simulated)
                 if self._stale(run_id, key):
                     await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")

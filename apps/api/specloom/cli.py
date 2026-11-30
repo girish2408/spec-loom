@@ -7,6 +7,7 @@
     specloom signin    print the sign-in link again
     specloom sandbox build   (re)build the locked-down sandbox image the agents run in
     specloom scan [folder]   run the guardrail pack's code analysis (SAST, SCA, secrets, IaC, SBOM) on a folder
+    specloom migrate         create or upgrade the database schema (before starting a new version)
 """
 
 from __future__ import annotations
@@ -253,6 +254,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_migrate(args: argparse.Namespace) -> int:
+    """Create or upgrade the database schema (run before starting a new version; the Helm chart runs it as a hook)."""
+    from .db import init_engine
+
+    init_engine()
+    print("Database schema is up to date")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="specloom", description="SpecLoom — spec-driven autonomous SDLC")
     parser.add_argument("--version", action="version", version=f"specloom {__version__}")
@@ -287,6 +297,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["build"])
     p.add_argument("--with-cli", action="append", choices=["azure", "aws", "gcloud"], help="add a cloud CLI")
     p.set_defaults(func=cmd_sandbox_build)
+
+    p = sub.add_parser("migrate", help="create or upgrade the database schema")
+    p.set_defaults(func=cmd_migrate)
 
     p = sub.add_parser("scan", help="run the pack's code analysis on a folder")
     p.add_argument("folder", nargs="?", default=".")

@@ -45,6 +45,7 @@ security:
       hadolint: { fail_on: error }        # Dockerfiles
     supply_chain:             # what ships, and under which licences
       sbom: cyclonedx         # docs/security/sbom.cdx.json (syft)
+      ip_check: { fail_on: high, owners: [] }   # copyleft licence text / third-party copyright notices in generated code
       licenses_denied: [AGPL-3.0, AGPL-3.0-only, AGPL-3.0-or-later, GPL-3.0, GPL-3.0-only, GPL-3.0-or-later,
                         SSPL-1.0, BUSL-1.1, Commons-Clause]
     dast:                     # attack the running app (banks: Burp Suite Enterprise, Invicti)

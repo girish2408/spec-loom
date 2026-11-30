@@ -386,3 +386,45 @@ class Delegation(Base):
     until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PromptLog(Base):
+    """What each agent task was asked and answered, redacted, for audit and reproducibility (redaction.py)."""
+
+    __tablename__ = "prompt_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    run_id: Mapped[int] = mapped_column(Integer, index=True)
+    node_key: Mapped[str] = mapped_column(String(120))
+    loop: Mapped[int] = mapped_column(Integer, default=1)
+    harness: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(120), default="")
+    prompt_sha256: Mapped[str] = mapped_column(String(64))
+    prompt: Mapped[str] = mapped_column(Text)  # redacted
+    response: Mapped[str] = mapped_column(Text, default="")  # redacted summary
+    redactions: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class AuditCheckpoint(Base):
+    """Audit retention: entries up to `through_id` were exported and removed; `last_hash` keeps the chain verifiable."""
+
+    __tablename__ = "audit_checkpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    through_id: Mapped[int] = mapped_column(Integer)
+    last_hash: Mapped[str] = mapped_column(String(64))
+    removed: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SiemCursor(Base):
+    """How far the audit log has been delivered to the SIEM."""
+
+    __tablename__ = "siem_cursor"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_id: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

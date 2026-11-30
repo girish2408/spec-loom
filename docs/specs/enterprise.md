@@ -168,3 +168,60 @@ pip-audit, npm audit, gitleaks, Trivy (filesystem and release image), OSV-Scanne
 release workflow attaches a CycloneDX SBOM.
 
 ### 9.6 Keeping the framework current — see `evolution.md`.
+
+## 10. Security and operations (v0.7)
+
+### Secrets
+Set `SPECLOOM_SECRETS_BACKEND` to choose where keys come from (`secret_backends.py`):
+- `sealed`: the default store
+- `vault`: KV v2 with token, AppRole or Kubernetes auth
+- `azure-keyvault`: managed identity, workload identity or client credentials
+- `aws-secretsmanager`: IAM role, via `spec-loom[aws]`
+
+### Identities
+Each task runs as the narrowest identity it needs (`identity.py`):
+- **Model key only.** Every task.
+- **Deploy identity** (`DEPLOY_*`). Deploy, rollback and destroy tasks.
+- **Admin identity** (`ADMIN_*`). Only for one task, and only with an approved ledger Decision
+  (`POST /runs/{id}/nodes/{key}/admin-identity`).
+
+### Roles and approvals
+- **Segregation of duties.** Whoever started a run cannot approve its CR, merge or release.
+- **Delegations.** Time-boxed, at most 90 days. Details: integrations.md.
+
+### Model providers
+- **Allow-list.** Org Profile `models.allowed_providers`. The provider is derived from the harness configuration
+  (`providers.py`) and checked at creation and before every task.
+- **Local-model mode.** The generic harness with `GENERIC_BASE_URL` pointing at Ollama or vLLM.
+
+### Prompt logging
+- Every agent prompt and summary is stored **redacted** (`redaction.py`): emails, phones, Luhn-valid cards, IBAN,
+  Emirates ID, SSN, IPs, JWTs, API keys, private keys.
+- The prompt's sha256 is stored too, for reproducibility.
+- Retention is 90 days.
+
+### Licence and IP
+The `ip_check` toolchain entry finds copyleft licence text and third-party copyright notices in generated code.
+
+### Audit
+- **SIEM.** Delivery via Splunk HEC or JSON. `GET /audit/export` returns JSONL or CEF.
+- **Retention.** Entries are removed only after SIEM delivery. A checkpoint keeps the hash chain verifiable.
+
+### Cost
+- **Chargeback.** `GET /chargeback?month=` by tenant, cost centre, project and harness.
+- **Model routing.** Org Profile `models.routing` per playbook.
+- **Budget-aware routing.** Past `models.downgrade_at` (default 80%) of the budget, tasks step down one tier.
+  Architecture, threat model and review tasks never do.
+
+### Kubernetes
+`deploy/helm/spec-loom` deploys:
+- the API and workers, with an HPA
+- the sandbox engine
+- a migrate hook, using `specloom migrate`
+- a nightly verified backup
+- optional CloudNativePG HA
+- network policies
+
+### Further reading
+- `docs/compliance/controls.md`: SOC 2, ISO 27001 and ISO 42001 mapping.
+- `docs/security/threat-model.md`: STRIDE threat model for SpecLoom itself.

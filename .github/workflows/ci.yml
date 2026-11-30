@@ -120,3 +120,14 @@ jobs:
         with: { node-version: "22" }
       - run: npm test
       - run: npm pack --dry-run
+
+  helm:
+    name: Helm chart (lint + render + schema)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/spec-loom
+      - run: helm template t deploy/helm/spec-loom --set postgres.cloudnativepg.enabled=true > rendered.yaml
+      - run: docker run --rm -v "$PWD:/w" ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary -ignore-missing-schemas /w/rendered.yaml
+

@@ -48,6 +48,7 @@ class Intake(BaseModel):
     # things another team must provide before release (waits.py): [{ask_id, title, owner, asks: [{id, ask, check}]}]
     external_dependencies: list[dict] = Field(default_factory=list, max_length=20)
     human_lanes: list[str] = Field(default_factory=list)  # lanes built by people, not agents (hybrid delivery)
+    cost_center: str | None = Field(default=None, max_length=60)  # chargeback (GET /chargeback)
     affected_lanes: list[str] = Field(default_factory=list)
     cr_ref: str | None = Field(default=None, pattern=r"^CR-\d{3,}$")  # a raised change request this run delivers
 

@@ -997,6 +997,9 @@ def apply_playbooks(nodes: list[NodeSpec], org: dict[str, Any] | None, values: d
             node.role = out.role
         if out.sections:
             node.params["sections"] = {**(node.params.get("sections") or {}), **out.sections}
+        routed = ((org or {}).get("models") or {}).get("routing", {}).get(doc.id)
+        if routed in ("frontier", "standard", "cheap"):  # Org Profile model routing per playbook
+            node.tier = routed
         node.params.update({"playbook": doc.id, "playbook_source": doc.source, "done_when": out.done_when,
                             "exit_verification": out.exit_verification, "reads": out.reads,
                             "playbook_version": playbooks.fingerprint(doc)})

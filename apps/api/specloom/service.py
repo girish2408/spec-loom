@@ -111,6 +111,10 @@ def _create_project(intake: Intake, actor: str, tenant: str) -> dict[str, Any]:
     allowed = org.get("models", {}).get("allowed_harnesses")
     if allowed and intake.harness not in allowed:
         raise ServiceError(f"Harness '{intake.harness}' is not allowed by Org Profile '{org['id']}'")
+    from . import providers
+
+    if refusal := providers.check(intake.harness, org):
+        raise ServiceError(refusal)
     org_budget = org.get("budgets", {}).get("per_change_usd" if intake.door == "change" else "per_project_usd")
     pack_budget = guardrails.get("cost", {}).get("project_budget_usd")
     limits = [b for b in (org_budget, pack_budget) if b]
