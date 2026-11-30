@@ -31,6 +31,7 @@ CHECK_KINDS: dict[str, tuple[str, ...]] = {
     "gate": ("gate",),              # passes when that gate passed in this run (ZAP, k6, contract tests, ...)
 }
 GATES = {"g.practices", "g.security", "g.tests", "g.perf", "g.dast", "g.contract", "g.infra_policy", "g.trace",
+         "g.infra_verify", "g.live", "g.test_integrity",
          "g.eol", "g.review", "g.regression"}
 SKIP_DIRS = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", ".next", "target", "Pods",
              ".dart_tool", ".gradle", "__pycache__"}
@@ -170,7 +171,11 @@ def summary() -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------- scope of a product
 
 
-def scope_for(intake: Any, stack: dict[str, Any], lanes: list[str], task: str | None = None) -> Scope:
+RTL = ("ar", "he", "fa", "ur")
+
+
+def scope_for(intake: Any, stack: dict[str, Any], lanes: list[str], task: str | None = None,
+              org: dict[str, Any] | None = None) -> Scope:
     from . import stackspec
 
     get_ = intake.get if isinstance(intake, dict) else (lambda k, d=None: getattr(intake, k, d))
@@ -181,8 +186,12 @@ def scope_for(intake: Any, stack: dict[str, Any], lanes: list[str], task: str | 
         layers.add("web")
     if platforms & {"api"}:
         layers.add("backend")
+    options = set(get_("practice_options", []) or [])
+    locales = ((org or {}).get("standards") or {}).get("locales") or []
+    if any(str(x).split("-")[0] in RTL for x in locales):
+        options.add("rtl")
     return Scope(layers=layers, languages={str(x) for x in langs}, deploy=get_("deploy_target", "local") or "local",
-                 options=set(get_("practice_options", []) or []), stack=stack.get("id", ""), task=task)
+                 options=options, stack=stack.get("id", ""), task=task)
 
 
 def applicable(scope: Scope, org: dict[str, Any] | None = None) -> list[dict[str, Any]]:

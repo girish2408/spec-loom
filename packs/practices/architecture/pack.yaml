@@ -1,0 +1,146 @@
+id: architecture
+name: System design and architecture
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 180
+standards:
+  - { id: openapi, version: "3.1" }
+  - { id: rfc9457, version: "RFC 9457" }
+  - { id: asyncapi, version: "3.0" }
+  - { id: owasp-asvs, version: "5.0.0" }
+applies_to:
+  layers: [backend]
+  tasks: [T05, T06, T07, T08, T09, build, T05.challenge]
+rules:
+  # --- architecture style + structure
+  - id: ARCH-01
+    title: Architecture style chosen in an ADR (modular monolith unless the when-to-use rules say otherwise)
+    check: { kind: contains, paths: ["docs/spec/adr/*.md"], pattern: "(?i)(modular monolith|microservices|event-driven|serverless|CQRS)" }
+    fix: Write docs/spec/adr/0001-architecture-style.md with the choice, the when-to-use rule that applied, and the rejected options.
+  - id: ARCH-02
+    title: Bounded contexts named in the architecture document
+    check: { kind: contains, paths: ["docs/spec/architecture.md"], pattern: "(?i)bounded context" }
+  - id: ARCH-03
+    title: Layering enforced by an architecture test (Python, import-linter)
+    when: { languages: [python] }
+    check: { kind: exists, paths: [".importlinter", "*/.importlinter", "*/*/.importlinter"] }
+  - id: ARCH-04
+    title: Layering enforced by an architecture test (TypeScript, dependency-cruiser)
+    when: { languages: [typescript] }
+    check: { kind: exists, paths: [".dependency-cruiser.cjs", "*/.dependency-cruiser.cjs", "*/*/.dependency-cruiser.cjs", ".dependency-cruiser.js", "*/*/.dependency-cruiser.js"] }
+  - id: ARCH-05
+    title: Layering enforced by an architecture test (Java/Kotlin, ArchUnit)
+    when: { languages: [java, kotlin] }
+    check: { kind: contains, paths: ["*Test.java", "*Test.kt"], pattern: "com\\.tngtech\\.archunit" }
+  - id: ARCH-06
+    title: Layering enforced by an architecture test (.NET, NetArchTest)
+    when: { languages: [csharp] }
+    check: { kind: contains, paths: ["*.cs"], pattern: "NetArchTest" }
+  - id: ARCH-07
+    title: Layering enforced by an architecture test (Go, go-arch-lint)
+    when: { languages: [go] }
+    check: { kind: exists, paths: [".go-arch-lint.yml", "*/.go-arch-lint.yml"] }
+  - id: ARCH-08
+    title: Domain code does not import web or database frameworks (hexagonal core)
+    severity: recommended
+    check: { kind: absent, paths: ["*/domain/*.py", "*/domain/*.ts", "*/domain/*.java", "*/domain/*.kt", "*/Domain/*.cs", "*/domain/*.go"], pattern: "(?m)^\\s*(from (fastapi|sqlalchemy|django)|import .*(express|@nestjs|typeorm|prisma)|import (org\\.springframework|jakarta\\.persistence)|using Microsoft\\.(AspNetCore|EntityFrameworkCore))" }
+  # --- resilience
+  - id: RES-01
+    title: Every outbound HTTP call has a timeout (Python requests/httpx)
+    when: { languages: [python] }
+    check: { kind: absent, paths: ["*.py"], pattern: "requests\\.(get|post|put|patch|delete)\\((?![^)\\n]*timeout=)[^)\\n]*\\)" }
+  - id: RES-02
+    title: Retries use backoff with jitter (resilience library declared)
+    severity: recommended
+    check: { kind: contains, paths: ["pyproject.toml", "requirements*.txt", "package.json", "pom.xml", "build.gradle*", "*.csproj", "go.mod", "Cargo.toml", "composer.json", "Gemfile"], pattern: "(?i)(tenacity|stamina|backoff|resilience4j|polly|Microsoft\\.Extensions\\.Http\\.Resilience|p-retry|cockatiel|cenkalti/backoff|failsafe-go|backon|tokio-retry|retriable|guzzle_retry)" }
+  - id: RES-03
+    title: Circuit breakers / bulkheads documented for each external dependency
+    severity: recommended
+    check: { kind: contains, paths: ["docs/spec/architecture.md"], pattern: "(?i)(circuit breaker|bulkhead)" }
+  - id: RES-04
+    title: Create/payment endpoints accept an Idempotency-Key
+    when: { options: [payments] }
+    check: { kind: contains, paths: ["docs/spec/contracts/openapi.yaml"], pattern: "(?i)idempotency-key" }
+  - id: RES-05
+    title: Events are published through a transactional outbox
+    when: { options: [events] }
+    check: { kind: contains, paths: ["*.sql", "*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)outbox" }
+  - id: RES-06
+    title: Multi-step business transactions use a saga with compensations (documented)
+    when: { options: [events] }
+    severity: recommended
+    check: { kind: contains, paths: ["docs/spec/architecture.md", "docs/spec/adr/*.md"], pattern: "(?i)saga" }
+  # --- API design
+  - id: API-01
+    title: OpenAPI 3.1 contract
+    check: { kind: contains, paths: ["docs/spec/contracts/openapi.yaml"], pattern: "openapi:\\s*['\"]?3\\.1" }
+  - id: API-02
+    title: Errors are RFC 9457 problem details (application/problem+json)
+    check: { kind: contains, paths: ["docs/spec/contracts/openapi.yaml"], pattern: "application/problem\\+json" }
+  - id: API-03
+    title: The contract passes Spectral linting (ruleset in the repo)
+    check: { kind: command, run: "test -f .spectral.yaml && npx --no-install spectral lint docs/spec/contracts/openapi.yaml --fail-severity=error" }
+    fix: Add .spectral.yaml (extends spectral:oas plus the org rules) and @stoplight/spectral-cli as a dev dependency.
+  - id: API-04
+    title: Collections are paginated (cursor or limit/offset parameters)
+    check: { kind: contains, paths: ["docs/spec/contracts/openapi.yaml"], pattern: "(?i)name:\\s*['\"]?(cursor|limit|page_size|pageSize|page)['\"]?" }
+  - id: API-05
+    title: API is versioned (/v1 path or version header)
+    check: { kind: contains, paths: ["docs/spec/contracts/openapi.yaml"], pattern: "(?i)(/v\\d+[/'\"]|api-version)" }
+  - id: API-06
+    title: Rate limits are declared (429 responses and RateLimit headers)
+    check: { kind: contains, paths: ["docs/spec/contracts/openapi.yaml"], pattern: "['\"]?429['\"]?\\s*:" }
+  - id: API-07
+    title: Conditional requests with ETags for cacheable or updatable resources
+    severity: recommended
+    check: { kind: contains, paths: ["docs/spec/contracts/openapi.yaml"], pattern: "(?i)(ETag|If-Match|If-None-Match)" }
+  - id: API-08
+    title: Events are described in an AsyncAPI 3.0 document
+    when: { options: [events] }
+    check: { kind: contains, paths: ["docs/spec/contracts/asyncapi.yaml"], pattern: "asyncapi:\\s*['\"]?3\\." }
+  - id: API-09
+    title: gRPC services have versioned .proto files linted by buf
+    when: { options: [grpc] }
+    check: { kind: exists, paths: ["buf.yaml", "*/buf.yaml"] }
+  - id: API-10
+    title: GraphQL schema has depth/complexity limits
+    when: { options: [graphql] }
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)(depthLimit|depth_limit|maxDepth|max_depth|complexity)" }
+  # --- data
+  - id: DATA-01
+    title: Schema changes are versioned migrations (forward-only)
+    check: { kind: exists, paths: ["*/migrations/*", "*/alembic/versions/*", "*/db/migration/*", "*/Migrations/*", "*/db/migrate/*", "*/database/migrations/*", "*/prisma/migrations/*"] }
+  - id: DATA-02
+    title: Breaking schema changes follow expand/contract (zero downtime)
+    check: { kind: contains, paths: ["docs/spec/architecture.md", "docs/spec/data-plan.md", "docs/spec/infra-plan.md"], pattern: "(?i)expand.{0,20}contract" }
+  - id: DATA-03
+    title: Personal data is classified with retention periods
+    check: { kind: contains, paths: ["docs/spec/data-classification.md"], pattern: "(?i)retention" }
+    fix: Write docs/spec/data-classification.md listing each field holding personal data, its class, and how long it is kept.
+  - id: DATA-04
+    title: Integration tests use real dependencies via Testcontainers
+    check: { kind: contains, paths: ["*test*.py", "*.test.ts", "*.spec.ts", "*Test.java", "*Test.kt", "*Tests.cs", "*_test.go", "*.rs", "*Test.php", "*_spec.rb"], pattern: "(?i)testcontainers" }
+  - id: DATA-05
+    title: Tenant isolation is enforced in the data layer (tenant id or row-level security)
+    when: { options: [multi-tenant] }
+    check: { kind: contains, paths: ["*.sql", "*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)(tenant_id|tenantId|ROW LEVEL SECURITY|CREATE POLICY)" }
+  - id: DATA-06
+    title: Caching strategy and consistency choices are stated
+    severity: recommended
+    check: { kind: contains, paths: ["docs/spec/architecture.md"], pattern: "(?i)(cache-aside|write-through|ttl|eventual consistency|strong consistency)" }
+  - id: DATA-07
+    title: Migration safety lint (PostgreSQL, squawk)
+    severity: recommended
+    when: { languages: [sql] }
+    check: { kind: command, run: "files=$(git ls-files '*.sql' | grep -i migrat); test -z \"$files\" || squawk $files" }
+  # --- security patterns
+  - id: SEC-01
+    title: Authorization model (RBAC or ABAC) is written down with the role/permission matrix
+    check: { kind: contains, paths: ["docs/spec/architecture.md", "docs/spec/threat-model.md", "docs/spec/security/*.md"], pattern: "(?i)\\b(RBAC|ABAC|role-based|attribute-based)\\b" }
+  - id: SEC-02
+    title: An ASVS verification level is chosen for this app
+    check: { kind: contains, paths: ["docs/spec/nfr.md", "docs/spec/threat-model.md"], pattern: "(?i)ASVS[^\\n]{0,40}\\b(L[123]|level [123])" }
+  - id: SEC-03
+    title: Secure defaults pass the security gate (SAST, secrets, dependencies, IaC)
+    gate: g.security
+    check: { kind: gate, gate: g.security }

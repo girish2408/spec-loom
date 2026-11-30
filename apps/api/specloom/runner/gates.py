@@ -303,8 +303,30 @@ async def _certify(ctx: GateContext, emit: Emit) -> GateResult:
     return GateResult(score >= threshold, f"Compliance score {score}/100")
 
 
+async def _refresh_practices(ctx: GateContext, emit: Emit) -> None:
+    """After release, gate-backed practice rules (DAST, live checks, infra verify) have results: update the score."""
+    from .. import practices
+
+    old = await asyncio.to_thread(practices.read_report, ctx.product_dir)
+    if old is None:
+        return
+    lanes = list((ctx.stack.get("lanes") or {}).keys())
+    scope = practices.scope_for(ctx.params.get("intake") or {}, ctx.stack, lanes, org=ctx.org)
+    new = await practices.evaluate(ctx.product_dir, scope, ctx.org, run=None, gate_results=ctx.run_results)
+    before = {(r["pack"], r["rule"]): r for r in old["results"]}
+    merged = [before.get((r["pack"], r["rule"]), r) if r["status"] == "not_run" else r for r in new["results"]]
+    report = practices.score(merged)
+    await asyncio.to_thread(practices.write_report, ctx.product_dir, report)
+    await emit("info", f"Practice conformance after release: {report['score']}/100")
+
+
 async def _finalize(ctx: GateContext, emit: Emit) -> GateResult:
     from .. import governance
+
+    try:
+        await _refresh_practices(ctx, emit)
+    except Exception as exc:  # the score refresh never blocks finalising  # noqa: BLE001
+        await emit("warn", f"Could not refresh the practice score: {exc}")
 
     version_file = ctx.product_dir / SPEC / "VERSION"
     current = version_file.read_text("utf-8").strip() if version_file.exists() else "0.0.0"
@@ -873,7 +895,8 @@ async def _practices(ctx: GateContext, emit: Emit) -> GateResult:
     from .. import practices
 
     lanes = list((ctx.stack.get("lanes") or {}).keys())
-    scope = practices.scope_for(ctx.params.get("intake") or {}, ctx.stack, ctx.params.get("lanes") or lanes)
+    scope = practices.scope_for(ctx.params.get("intake") or {}, ctx.stack, ctx.params.get("lanes") or lanes,
+                                org=ctx.org)
 
     async def run(cmd: str) -> tuple[int, str]:
         await emit("info", f"$ {cmd}")

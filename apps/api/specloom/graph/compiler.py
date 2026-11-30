@@ -811,9 +811,8 @@ def external_waits(nodes: list[NodeSpec], intake: Intake) -> None:
 def practice_gates(nodes: list[NodeSpec], intake: Intake) -> None:
     """Best practices are enforced, not suggested (practices.md): before the release point, the end-of-life check
     and the practice-conformance gate run on the built product; failures go back to the build tasks."""
-    if intake.door == "adopt" and intake.adopt_mode == "in_place" and not intake.affected_lanes:
-        pass  # adopt in place still gets the checks: the report is the starting baseline
-    target = next((n for p in RELEASE_POINTS for n in nodes if n.key == p), None)
+    # before the human approval when there is one, so the approver sees the score
+    target = next((n for p in ("a.release", "a.merge", "g.merge", "g.pr") for n in nodes if n.key == p), None)
     if target is None:
         return
     code = [n.key for n in nodes if n.handler == "agent" and n.params.get("playbook") == "build"] or \

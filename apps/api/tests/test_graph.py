@@ -50,7 +50,9 @@ def test_change_bug_auto_merges_without_human():
     nodes = {n.key: n for n in _compile(intake)}
     assert "w0.reproduce" in nodes
     assert "a.merge" not in nodes
-    assert nodes["g.merge"].depends_on == ["g.tests", "g.security", "g.test_integrity", "g.regression"]
+    assert nodes["g.merge"].depends_on == ["g.tests", "g.security", "g.test_integrity", "g.regression", "g.eol",
+                                          "g.practices"]
+    assert nodes["g.practices"].params["fix_targets"] and nodes["g.eol"].check == "eol"
 
 
 def test_change_feature_requires_approval():

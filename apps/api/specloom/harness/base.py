@@ -121,7 +121,7 @@ def _practice_text(task: TaskEnvelope) -> str:
 
     try:
         scope = practices.scope_for(task.product, task.stack, list((task.stack.get("lanes") or {}).keys()),
-                                    task=str(task.params.get("playbook") or ""))
+                                    task=str(task.params.get("playbook") or ""), org=task.org)
         text = practices.steering_for(scope, task.org)
         layer = LANE_LAYER.get(str(task.params.get("lane") or ""), "")
         spec = stackspec.resolve(task.stack).get(layer) if layer else None

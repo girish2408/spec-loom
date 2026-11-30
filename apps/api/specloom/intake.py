@@ -16,7 +16,7 @@ Cloud = Literal["railway", "azure", "aws", "gcp"]
 _GIT_URL = re.compile(r"^(https://|git@)[\w.@:/\-~]+(\.git)?/?$")
 
 
-PRACTICE_OPTIONS = {"public", "pwa", "offline", "events", "ai", "gitops", "multi-tenant", "pii", "payments",
+PRACTICE_OPTIONS = {"public", "pwa", "offline", "events", "ai", "gitops", "multi-tenant", "pii", "payments", "rtl",
                     "feature-flags", "chaos", "graphql", "grpc"}
 
 

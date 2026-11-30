@@ -1,0 +1,53 @@
+id: sre
+name: Observability and SRE
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 120
+standards:
+  - { id: opentelemetry, version: "1.x semantic conventions" }
+applies_to:
+  layers: [backend]
+  tasks: [T05, T11, build, T17, T18]
+rules:
+  - id: SRE-OTEL-01
+    title: OpenTelemetry SDK wired in (traces, metrics, logs)
+    check: { kind: contains, paths: ["pyproject.toml", "*/pyproject.toml", "*/*/pyproject.toml", "requirements*.txt", "*/requirements*.txt", "package.json", "*/package.json", "*/*/package.json", "pom.xml", "*/pom.xml", "build.gradle*", "*/build.gradle*", "*.csproj", "go.mod", "*/go.mod", "Cargo.toml", "*/Cargo.toml", "composer.json", "*/composer.json", "Gemfile", "*/Gemfile"], pattern: "(?i)opentelemetry" }
+  - id: SRE-OTEL-02
+    title: Exporter configured through standard OTEL_* environment variables (no hard-coded endpoints)
+    check: { kind: contains, paths: ["docker-compose.yml", "compose.yaml", "deploy/*", "infra/*", ".env.example", "*/.env.example"], pattern: "OTEL_(EXPORTER_OTLP_ENDPOINT|SERVICE_NAME)" }
+  - id: SRE-LOG-01
+    title: Structured JSON logs
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go", "*.rs", "*.php", "*.rb", "*.xml", "*.json"], pattern: "(?i)(structlog|python-json-logger|JSONRenderer|pino|winston\\.format\\.json|LogstashEncoder|JsonFormatter|ecs-logging|AddJsonConsole|JsonConsoleFormatter|zap\\.New|slog\\.NewJSONHandler|zerolog|tracing_subscriber::fmt::layer\\(\\)\\.json|json\\(\\))" }
+  - id: SRE-LOG-02
+    title: Correlation / trace ids propagate on every request and appear in logs
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go", "*.rs", "*.php", "*.rb"], pattern: "(?i)(traceparent|trace_id|traceId|correlation[_-]?id|X-Request-ID|request_id)" }
+  - id: SRE-LOG-03
+    title: No personal data or secrets in log statements
+    check: { kind: absent, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)(log(ger)?|console)\\.(info|debug|warn|error|log)\\([^\\n]*(password|passwd|secret|token|card_?number|ssn|iban)" }
+  - id: SRE-HEALTH-01
+    title: Liveness and readiness endpoints (readiness checks dependencies)
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go", "*.rs", "*.php", "*.rb", "*.properties", "*.yml", "*.yaml"], pattern: "(?i)(/healthz|/readyz|/livez|/health/ready|/health/live|/ready\\b|readiness|MapHealthChecks|management\\.endpoint\\.health)" }
+  - id: SRE-SLO-01
+    title: SLOs and error budgets per service (availability and latency)
+    check: { kind: contains, paths: ["docs/spec/slo.md", "docs/spec/nfr.md", "slo/*.yaml", "*.slo.yaml"], pattern: "(?is)(SLO|objective).{0,400}(error budget|budget)" }
+  - id: SRE-SLO-02
+    title: SLOs and alerts as code (OpenSLO, Sloth, or alert rules in the repo)
+    check: { kind: exists, paths: ["slo/*.yaml", "slo/*.yml", "*.slo.yaml", "monitoring/*.yaml", "monitoring/*.yml", "observability/*", "alerts/*"] }
+  - id: SRE-SLO-03
+    title: Burn-rate alerts (multi-window) instead of raw threshold paging
+    severity: recommended
+    check: { kind: contains, paths: ["slo/*", "monitoring/*", "observability/*", "alerts/*", "*.slo.yaml"], pattern: "(?i)(burn|sloth|openslo)" }
+  - id: SRE-DASH-01
+    title: Dashboards as code
+    severity: recommended
+    check: { kind: exists, paths: ["dashboards/*.json", "monitoring/dashboards/*", "observability/dashboards/*", "infra/*dashboard*"] }
+  - id: SRE-RUN-01
+    title: Every alert links to a runbook section
+    check: { kind: contains, paths: ["slo/*", "monitoring/*", "observability/*", "alerts/*", "*.slo.yaml"], pattern: "(?i)runbook" }
+  - id: SRE-RUN-02
+    title: Runbook covers the alerts, rollback and on-call contacts
+    check: { kind: contains, paths: ["docs/spec/runbook.md"], pattern: "(?is)(alert).*(rollback)" }
+  - id: SRE-CHAOS-01
+    title: Fault-injection tests (toxiproxy, Litmus, Chaos Mesh) for critical dependencies
+    when: { options: [chaos] }
+    check: { kind: contains, paths: ["*test*", "tests/*", "chaos/*", "deploy/*"], pattern: "(?i)(toxiproxy|litmus|chaos-mesh|chaosmesh|chaostoolkit)" }

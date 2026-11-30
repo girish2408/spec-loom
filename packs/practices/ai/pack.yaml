@@ -1,0 +1,36 @@
+id: ai
+name: AI features and RAG
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 90
+standards:
+  - { id: owasp-llm-top10, version: "2025" }
+applies_to:
+  options: [ai]
+  tasks: [T05, T06, build, T15, T16]
+rules:
+  - id: AI-01
+    title: Evaluation suite with golden questions and pass thresholds runs in CI
+    check: { kind: exists, paths: ["evals/*", "*/evals/*", "tests/evals/*", "*/tests/evals/*"] }
+  - id: AI-02
+    title: Prompt-injection defences tested (malicious documents and inputs in the eval set)
+    check: { kind: contains, paths: ["evals/*", "*/evals/*", "tests/evals/*", "*/tests/evals/*"], pattern: "(?i)(injection|ignore (all|previous) instructions|jailbreak)" }
+  - id: AI-03
+    title: Model output is validated against a schema before it is used
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)(response_format|json_schema|with_structured_output|zod|pydantic|instructor|structured output|tool_choice)" }
+  - id: AI-04
+    title: Retrieval respects the caller's permissions (filter by tenant/user before ranking)
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)(filter|where)[^\\n]{0,80}(tenant|user_id|acl|permission|owner)" }
+  - id: AI-05
+    title: Model, prompt version and token cost are traced per request
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)(gen_ai\\.|prompt_version|usage\\.(input|output|prompt|completion)_tokens|langfuse|openllmetry|traceloop)" }
+  - id: AI-06
+    title: Model ids pinned (no "latest" aliases) and keys only from the secret store
+    check: { kind: absent, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go", "*.yaml", "*.json"], pattern: "(?i)model[\"']?\\s*[:=]\\s*[\"'][^\"'\\n]*-latest[\"']" }
+  - id: AI-07
+    title: Personal data is redacted before prompts leave the product's trust boundary
+    when: { options: [pii] }
+    check: { kind: contains, paths: ["*.py", "*.ts", "*.java", "*.kt", "*.cs", "*.go"], pattern: "(?i)(presidio|redact|anonymi[sz]e|mask_pii|scrub)" }
+  - id: AI-08
+    title: Human review or a safe fallback for high-impact actions taken by the model
+    check: { kind: contains, paths: ["docs/spec/architecture.md", "docs/spec/threat-model.md"], pattern: "(?i)(human[- ]in[- ]the[- ]loop|human review|approval|fallback)" }
