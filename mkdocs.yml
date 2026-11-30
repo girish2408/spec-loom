@@ -34,6 +34,10 @@ nav:
       - Governance: specs/governance.md
       - Portability: specs/portability.md
       - Evolution: specs/evolution.md
+      - Existing repos: specs/repos.md
+      - Integrations: specs/integrations.md
+      - Trust in output: specs/trust.md
+      - Delivery leaders: specs/delivery.md
   - Releasing: releasing.md
   - Versioning: versioning.md
   - Framework changelog: framework-changelog.md

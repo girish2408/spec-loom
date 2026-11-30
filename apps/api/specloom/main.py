@@ -897,6 +897,155 @@ def chargeback(month: str, format: str = "json", who: Principal = Depends(admin)
     return {"month": month, "rows": rows, "total_usd": round(sum(r["spent_usd"] for r in rows), 2)}
 
 
+# ---------------------------------------------------------------- trust in output (trust.py)
+
+
+def _product_of(product: str, who: Principal) -> Project:
+    with session_scope() as s:
+        row = s.scalar(select(Project).where(Project.workspace_path == product).order_by(Project.id.desc()).limit(1))
+        if row is None or not who.can_see(row.tenant):
+            raise HTTPException(404, "Product not found")
+        s.expunge(row)
+        return row
+
+
+@app.get("/runs/{run_id}/replay")
+def run_replay(run_id: int, who: Principal = Depends(run_viewer)) -> dict:
+    """Everything needed to explain a run afterwards: per task the model, prompt hash, playbook version, evidence."""
+    from . import trust
+
+    try:
+        return trust.replay(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Run not found") from exc
+
+
+@app.get("/runs/{run_id}/prompts")
+def run_prompts(run_id: int, who: Principal = Depends(admin)) -> list[dict]:
+    """The redacted prompts and answers of every task (admins only)."""
+    from . import promptlog
+
+    if not who.can_see(tenancy.run_tenant(run_id)):
+        raise HTTPException(404, "Run not found")
+    audit.record(who.subject, "prompts.read", f"run:{run_id}")
+    return promptlog.for_run(run_id)
+
+
+@app.post("/runs/{run_id}/rerun", status_code=201)
+def run_rerun(run_id: int, who: Principal = Depends(run_requester)) -> dict:
+    """A new run from the same request, compiled with today's framework (the replay shows both versions)."""
+    from .intake import Intake
+
+    detail = service.get_run_detail(run_id)
+    if detail is None:
+        raise HTTPException(404, "Run not found")
+    with session_scope() as s:
+        project = s.get(Project, detail["project"]["id"])
+        data = dict(project.intake or {}) if project else {}
+    fields = {k: v for k, v in data.items() if k in Intake.model_fields and not k.startswith("_")}
+    fields["name"] = f"{fields.get('name', 'Rerun')} (rerun of {run_id})"[:120]
+    try:
+        created = service.create_project(Intake(**fields), actor=who.subject, tenant=who.tenant)
+    except service.ServiceError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    audit.record(who.subject, "run.rerun", f"run:{run_id}", {"new_run": created["run_id"]})
+    return created
+
+
+@app.get("/products/upgrade")
+def product_upgrade(product: str, who: Principal = Depends(viewer)) -> dict:
+    """What changed in the framework since this product was stamped, and what to do about work in flight."""
+    from . import trust
+
+    p = _product_of(product, who)
+    return trust.upgrade(Path(p.workspace_path), p.org_profile, p.guardrails, p.stack)
+
+
+@app.get("/quality")
+def product_quality(product: str, who: Principal = Depends(viewer)) -> dict:
+    """Defect escape rate, human rework rate, code-quality score, issues caught by review."""
+    from . import trust
+
+    return trust.quality(_product_of(product, who).workspace_path)
+
+
+# ---------------------------------------------------------------- delivery leaders (delivery.py)
+
+
+@app.get("/portfolio")
+def portfolio(who: Principal = Depends(viewer)) -> dict:
+    """Every product with DORA metrics (90 days) and cost."""
+    from . import delivery
+
+    return delivery.portfolio(None if who.platform else who.tenant)
+
+
+@app.get("/delivery/board")
+def delivery_board(product: str, who: Principal = Depends(viewer)) -> dict:
+    from . import delivery
+
+    return delivery.board(_product_of(product, who).workspace_path)
+
+
+@app.post("/estimate")
+def estimate(body: dict, who: Principal = Depends(requester)) -> dict:
+    """Estimate a request without creating anything: tasks, critical path, calendar days, AI cost range (for bids)."""
+    from types import SimpleNamespace
+
+    from . import delivery
+    from .graph import compile_graph
+    from .intake import Intake
+
+    try:
+        intake = Intake(**{**body, "harness": "simulated"})
+        nodes = compile_graph(intake, packs.get_stack(intake.stack), packs.get_org_profile(intake.org_profile),
+                              guardrails=packs.get_guardrails(intake.guardrails), cloud=packs.get_cloud(
+                                  intake.deploy_target))
+    except (ValueError, packs.PackError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    rows = [SimpleNamespace(key=n.key, wave=n.wave, handler=n.handler, tier=n.tier, status="pending",
+                            depends_on=n.depends_on, owns=n.owns, params=n.params, required=n.required) for n in nodes]
+    return {"name": intake.name, **delivery.estimate(rows)}
+
+
+class ArtifactEdit(BaseModel):
+    path: str = Field(min_length=5, max_length=300)
+    content: str = Field(max_length=500_000)
+
+
+@app.post("/runs/{run_id}/artifact")
+def edit_artifact(run_id: int, body: ArtifactEdit, who: Principal = Depends(run_requester)) -> dict:
+    """Edit a spec file in the portal; only tasks whose inputs changed (and their dependents) re-run."""
+    from . import delivery
+
+    try:
+        result = delivery.edit_artifact(run_id, body.path, body.content, who.subject)
+    except KeyError as exc:
+        raise HTTPException(404, "Run not found") from exc
+    except PermissionError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    audit.record(who.subject, "artifact.edit", f"run:{run_id}", {"path": body.path, "reopened": result["reopened"]})
+    if result["reopened"]:
+        enqueue(run_id, "resume", who.subject)
+    return result
+
+
+@app.get("/runs/{run_id}/signoff.docx")
+def signoff(run_id: int, who: Principal = Depends(run_viewer)):
+    """Client sign-off pack (Word): scope + traceability, test evidence, security, approvals, open items."""
+    from fastapi.responses import Response
+
+    from . import delivery
+
+    try:
+        data = delivery.signoff_docx(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Run not found") from exc
+    audit.record(who.subject, "signoff.export", f"run:{run_id}")
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="signoff-run-{run_id}.docx"'})
+
+
 class DelegationBody(BaseModel):
     to_subject: str = Field(min_length=3, max_length=200)
     role: str = Field(min_length=3, max_length=40)

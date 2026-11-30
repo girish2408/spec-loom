@@ -67,7 +67,7 @@ class ClaudeCodeHarness:
             "--allowedTools", "Read,Write,Edit,MultiEdit,Glob,Grep,Bash,TodoWrite",
             "--max-turns", os.environ.get("CLAUDE_MAX_TURNS", "60"),
         ]
-        if model := self._model(task.tier):
+        if model := (task.params or {}).get("model_pin") or self._model(task.tier):  # pinned model wins
             argv += ["--model", model]
         for v in visible:
             argv += ["--add-dir", v]
@@ -137,7 +137,8 @@ class CodexHarness:
         visible = [sandbox.visible(Path(p), workdir, mounts) for p in task.extra_dirs]
         argv = ["codex", "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check",
                 "--cd", sandbox.visible(workdir, workdir, mounts)]
-        if model := os.environ.get(f"CODEX_MODEL_{task.tier.upper()}") or os.environ.get("CODEX_MODEL"):
+        if model := ((task.params or {}).get("model_pin") or os.environ.get(f"CODEX_MODEL_{task.tier.upper()}")
+                     or os.environ.get("CODEX_MODEL")):
             argv += ["--model", model]
         argv.append(render_prompt(task, visible_dirs=visible))
         state: dict[str, Any] = {"text": "", "tokens": None}

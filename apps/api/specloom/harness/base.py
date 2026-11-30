@@ -68,6 +68,19 @@ def _guard_text(task: TaskEnvelope) -> str:
     return "".join(f"  - {r}\n" for r in rules) or "  - (none beyond the rules below)\n"
 
 
+def _locale_rules(locales: list[str]) -> str:
+    """Languages the product's UI must support; right-to-left rules when Arabic (or another RTL language) is in."""
+    rtl = [x for x in locales if x.split("-")[0] in ("ar", "he", "fa", "ur")]
+    text = f"Languages: {', '.join(locales)} — every user-facing string comes from a translation file, none hard-coded."
+    if rtl:
+        text += (" Right-to-left: set lang and dir=\"rtl\" per locale; use CSS logical properties (margin-inline-start, "
+                 "padding-inline-end, text-align: start), mirror directional icons and layouts, keep numbers, codes and "
+                 "Latin brand names left-to-right inside RTL text (bdi / unicode-bidi: isolate), use a font with full "
+                 "Arabic coverage, and format dates, numbers and currency with the locale (Intl / ICU). End-to-end "
+                 "tests run in every locale; screenshots for RTL screens are part of the UX review.")
+    return text
+
+
 def constitution_brief() -> str:
     rules = core_rules()
     if not rules:
@@ -152,6 +165,7 @@ Security standard: {security.get('standard', 'n/a')}; secrets: {security.get('se
 auth: {security.get('auth', 'n/a')}; data residency: {security.get('data_residency', 'n/a')};
 cloud: {cloud.get('provider', 'any')} regions={cloud.get('allowed_regions', [])}.
 Org standards: test coverage >= {standards.get('test_coverage_min', 80)}%, accessibility {standards.get('accessibility', 'WCAG 2.1 AA')}.
+{_locale_rules(standards.get('locales') or ['en'])}
 
 {steering}
 

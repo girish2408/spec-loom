@@ -36,6 +36,9 @@ Everything is driven from a web portal. Users never need a terminal.
 | Scope creeps after sign-off; teams repeat the same mistakes | **Governance** — approved requirements are baselined; every change is a numbered CR; every decision goes in a hash-chained ledger; every loop and review comment becomes a lesson applied to future projects ([governance.md](docs/specs/governance.md)) |
 | The cloud isn't chosen yet, but architecture depends on it | **Cloud decided later** — build portable on this computer (only building blocks every candidate cloud offers, cloud code only in adapters, cost compared per cloud), then one "Move to cloud" change request ([portability.md](docs/specs/portability.md)) |
 | Instructions are hidden in code | **Playbooks** — every task, document template, role and review checklist is markdown in `packs/` |
+| Real companies have existing repos, tools and identity | **Enterprise fit** — adopt a repo in place and deliver as pull requests, multi-repo programmes, Jira / Azure Boards / ServiceNow, Slack / Teams approvals, OIDC + SCIM, Vault / Key Vault, SIEM export, Helm ([integrations.md](docs/specs/integrations.md), [repos.md](docs/specs/repos.md)) |
+| "Can we trust what the AI produced?" | **Trust** — framework version stamp, replay of every task (model, prompt hash, playbook version, evidence), model pinning, quality trends, harness parity ([trust.md](docs/specs/trust.md)) |
+| Delivery leaders need numbers, not logs | **Portfolio** — DORA metrics and cost per product, delivery board, estimates for bids, a Word sign-off pack for the client ([delivery.md](docs/specs/delivery.md)) |
 
 ## Idea in → live product out
 
@@ -163,14 +166,15 @@ spec-loom/
 | M1 | Spec engine, intake wizard, three doors | ✅ v0.1 |
 | M2 | Graph compiler + parallel runner + resume | ✅ v0.1 |
 | M3 | Gates, guardrail packs, Org Profile | ✅ v0.1 (policy gates basic) |
-| M4 | Multi-harness conformance suite, mobile lane hardening | 🔜 |
+| M4 | Harness parity benchmark, model pinning; mobile lane hardening | ✅ parity / 🔜 mobile |
 | M5 | Cloud packs (local, Railway, Azure, AWS, GCP), deploy + live verification | ✅ v0.2 (untested against real clouds) |
 | M6 | Per-task sandboxes, worker split, worktrees, durable resume | ✅ v0.3 |
 | M7 | SSO/roles, audit chain, reviews with request-changes, environments, rollback/destroy, metrics, benchmark | ✅ v0.3 |
 | M7b | Markdown playbooks; requirements baseline, change requests, product ledger, lessons-learnt library | ✅ v0.4 |
 | M7c | Cloud decided later: portability catalogue, portability gate, "Move to cloud" change request | ✅ v0.5 |
 | M7d | Install anywhere (pip + npm), sealed keys, isolated sandbox engine, tenants, worker fail-over, injection defences | ✅ v0.6 |
-| M8 | Real-cloud benchmark results, hosted control plane + customer-side workers, Jira/ServiceNow, multi-tenant | 🔜 |
+| M8 | Enterprise: existing repos + PR delivery, programmes, integrations, OIDC/SCIM, secret backends, SIEM, Helm, trust and delivery-leader views | ✅ Unreleased |
+| M9 | Real-cloud benchmark results, hosted control plane + customer-side workers | 🔜 |
 
 ## Security
 

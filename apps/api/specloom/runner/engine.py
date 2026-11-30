@@ -147,8 +147,17 @@ class RunManager:
                 node.status = "pending"
             if run.started_at is None:
                 run.started_at = now()
+            project = s.get(Project, run.project_id)
+            if run.framework_version is None and project and Path(project.workspace_path).exists():
+                from .. import trust  # reproducibility: which framework, packs and playbooks built this
+
+                try:
+                    data = trust.stamp(Path(project.workspace_path), project.org_profile, project.guardrails,
+                                       project.stack)
+                    run.framework_version = trust.label(data)
+                except Exception:  # noqa: BLE001 - a stamp must never stop a run
+                    log.exception("could not stamp framework version for run %s", run_id)
             if run.base_commit is None:  # test integrity compares against the product as it was before this run
-                project = s.get(Project, run.project_id)
                 if project and (Path(project.workspace_path) / ".git").exists():
                     run.base_commit = workspace.head(Path(project.workspace_path), run.work_ref or "HEAD") or None
             run.status = "running"
@@ -401,6 +410,9 @@ class RunManager:
                      + "\n".join(f"- {p}" for p in problems)) if problems else None,
                 ]))
                 params = {**base_params, "feedback": feedback or None}
+                pinned = ((ctx["org"].get("models") or {}).get("pinned") or {})
+                if pinned.get(n["tier"]):  # reproducibility: an exact model version per tier from the Org Profile
+                    params["model_pin"] = pinned[n["tier"]]
                 tier = effective_tier(n["tier"], base_params.get("playbook"), self._spent(run_id), ctx["budget_usd"],
                                       ctx["org"])
                 if tier != n["tier"] and loop_no == 1:
@@ -418,7 +430,7 @@ class RunManager:
                 from ..harness import render_prompt
 
                 prompt_text = render_prompt(envelope)
-                model = promptlog.model_of(harness, n["tier"])
+                model = params.get("model_pin") or promptlog.model_of(harness, tier)
                 try:
                     result = await harness.run(envelope, wt, emit)
                 except Exception as exc:

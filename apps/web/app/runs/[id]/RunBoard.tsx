@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DeploymentPanel from "@/components/DeploymentPanel";
 import ReviewPanel from "@/components/ReviewPanel";
-import { api, ApiError, Deployment, DOOR_LABEL, LogEvent, money, RunDetail, RunNode, streamEvents, when } from "@/lib/api";
+import { api, API_URL, ApiError, authHeaders, Deployment, DOOR_LABEL, LogEvent, money, RunDetail, RunNode, streamEvents, when } from "@/lib/api";
 
 const WAVE_NAMES: Record<number, string> = {
   0: "W0 · Intake",
@@ -55,6 +55,8 @@ export default function RunBoard() {
   const [crOpen, setCrOpen] = useState(false);
   const [files, setFiles] = useState<string[] | null>(null);
   const [fileView, setFileView] = useState<{ path: string; text: string } | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [editNote, setEditNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -125,6 +127,33 @@ export default function RunBoard() {
     URL.revokeObjectURL(url);
   }
 
+
+  async function downloadSignoff() {
+    const res = await fetch(`${API_URL}/runs/${id}/signoff.docx`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`Sign-off pack failed (${res.status})`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `signoff-run-${id}.docx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function saveDraft() {
+    if (!fileView || draft === null) return;
+    try {
+      const r = await api<{ reopened: string[] }>(`/runs/${id}/artifact`, {
+        method: "POST",
+        body: JSON.stringify({ path: fileView.path, content: draft }),
+      });
+      setFileView({ path: fileView.path, text: draft });
+      setDraft(null);
+      setEditNote(r.reopened.length ? `Saved. Re-running only: ${r.reopened.join(", ")}` : "Saved. No task depended on it.");
+      await load();
+    } catch (e) {
+      setEditNote(e instanceof ApiError ? e.message : String(e));
+    }
+  }
 
   async function openFiles() {
     const res = await api<{ files: string[] }>(`/runs/${id}/files`);
@@ -199,6 +228,9 @@ export default function RunBoard() {
           </button>
           <button className="btn" onClick={downloadDot}>
             ⤓ Graph (DOT)
+          </button>
+          <button className="btn" onClick={() => downloadSignoff().catch((e: Error) => setError(e.message))}>
+            ⤓ Sign-off pack (Word)
           </button>
         </div>
       </div>
@@ -357,8 +389,19 @@ export default function RunBoard() {
             <div className="row" style={{ marginBottom: "0.75rem" }}>
               <h2 style={{ margin: 0 }}>{fileView ? fileView.path : "Spec files"}</h2>
               <span className="spacer" />
+              {fileView && fileView.path.startsWith("docs/spec/") && draft === null && (
+                <button className="btn" onClick={() => { setDraft(fileView.text); setEditNote(null); }}>
+                  ✎ Edit
+                </button>
+              )}
+              {draft !== null && (
+                <>
+                  <button className="btn btn-primary" onClick={saveDraft}>Save and re-run affected tasks</button>
+                  <button className="btn" onClick={() => setDraft(null)}>Cancel</button>
+                </>
+              )}
               {fileView && (
-                <button className="btn" onClick={() => setFileView(null)}>
+                <button className="btn" onClick={() => { setFileView(null); setDraft(null); setEditNote(null); }}>
                   ← All files
                 </button>
               )}
@@ -366,7 +409,11 @@ export default function RunBoard() {
                 Close
               </button>
             </div>
-            {fileView ? (
+            {editNote && <div className="alert">{editNote}</div>}
+            {fileView && draft !== null ? (
+              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} dir="auto"
+                style={{ width: "100%", minHeight: 420, fontFamily: "monospace" }} aria-label="Edit file" />
+            ) : fileView ? (
               <pre style={{ whiteSpace: "pre-wrap" }}>{fileView.text}</pre>
             ) : files.length ? (
               <table className="tbl">
