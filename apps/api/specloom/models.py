@@ -298,3 +298,91 @@ class IncomingRequest(Base):
     routed_to: Mapped[str | None] = mapped_column(String(80), nullable=True)  # CR ref, run id, ticket
     created_by: Mapped[str] = mapped_column(String(200), default="system")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IntegrationLink(Base):
+    """A SpecLoom item mirrored in an external tool (Jira issue, Azure Boards work item, ServiceNow record)."""
+
+    __tablename__ = "integration_links"
+    __table_args__ = (UniqueConstraint("tenant", "system", "local_ref", name="uq_integration_link"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    system: Mapped[str] = mapped_column(String(20))  # jira | azure-boards | servicenow
+    local_ref: Mapped[str] = mapped_column(String(200))  # e.g. "<product>#CR-004" or "run:12/x.ext-001"
+    remote_id: Mapped[str] = mapped_column(String(120))
+    url: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(40), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WebhookSubscription(Base):
+    """Outbound webhook: SpecLoom POSTs signed JSON events (HMAC-SHA256) to this URL."""
+
+    __tablename__ = "webhook_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    url: Mapped[str] = mapped_column(String(500))
+    events: Mapped[list] = mapped_column(JSON, default=list)  # [] = all
+    secret_hash: Mapped[str] = mapped_column(String(64))  # sha256 of the signing secret (secret shown once)
+    secret_sealed: Mapped[str] = mapped_column(Text, default="")  # the secret, sealed for the worker
+    active: Mapped[bool] = mapped_column(default=True)
+    created_by: Mapped[str] = mapped_column(String(200), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_status: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+
+class OutboxEvent(Base):
+    """Events for webhooks and tool sync, delivered by the worker with retries (at least once)."""
+
+    __tablename__ = "outbox_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    kind: Mapped[str] = mapped_column(String(60))
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    delivered: Mapped[bool] = mapped_column(default=False, index=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ScimUser(Base):
+    """A person provisioned by the identity provider over SCIM (scim.py)."""
+
+    __tablename__ = "scim_users"
+    __table_args__ = (UniqueConstraint("tenant", "user_name", name="uq_scim_user"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    user_name: Mapped[str] = mapped_column(String(200), index=True)  # email
+    external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    active: Mapped[bool] = mapped_column(default=True)
+    groups: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ScimGroup(Base):
+    __tablename__ = "scim_groups"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    members: Mapped[list] = mapped_column(JSON, default=list)  # ScimUser ids
+
+
+class Delegation(Base):
+    """While someone is away, another person may decide approvals for one of their roles (until a date)."""
+
+    __tablename__ = "delegations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    from_subject: Mapped[str] = mapped_column(String(200))
+    to_subject: Mapped[str] = mapped_column(String(200), index=True)
+    role: Mapped[str] = mapped_column(String(40))
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

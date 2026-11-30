@@ -553,11 +553,20 @@ class RunManager:
             existing = s.scalar(select(Approval).where(Approval.run_id == run_id, Approval.node_key == node.key,
                                                        Approval.round == rnd))
             if existing is None:
-                s.add(Approval(run_id=run_id, node_key=node.key, title=node.title, round=rnd, evidence=evidence,
-                               approver_role=node.approver or "approver"))
+                existing = Approval(run_id=run_id, node_key=node.key, title=node.title, round=rnd, evidence=evidence,
+                                    approver_role=node.approver or "approver")
+                s.add(existing)
+                s.flush()
+            approval_id = existing.id
         self._set_node(run_id, node.key, status="waiting")
         emit_event(run_id, f"Waiting for approval ({node.approver}, round {rnd}): {node.title}", "warn", node.key)
         notify("approval", f"Approval needed ({node.approver}): {node.title} — {ctx['product']['name']}", run_id)
+        from .. import integrations
+
+        integrations.emit("approval.needed", {"run_id": run_id, "approval": approval_id, "node": node.key,
+                                              "title": node.title,
+                                              "approver_role": node.approver, "round": rnd,
+                                              "product": ctx["product"]["name"]}, ctx["tenant"])
 
     def _apply_approvals(self, run_id: int, nodes: list[Node]) -> None:
         waiting = {n.key: n for n in nodes if n.status == "waiting"}
@@ -781,6 +790,10 @@ class RunManager:
         emit_event(run_id, messages.get(status, status), "error" if status == "failed" else "info")
         if status in ("passed", "failed"):
             notify(f"run_{status}", messages[status], run_id)
+            from .. import integrations, tenancy
+
+            integrations.emit(f"run.{status}", {"run_id": run_id, "error": error},
+                              tenancy.run_tenant(run_id) or "default")
         if final and status in ("passed", "failed", "cancelled"):
             governance.on_run_finished(run_id, status)
         if final and status in ("passed", "failed"):

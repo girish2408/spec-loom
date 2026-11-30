@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
@@ -44,6 +45,9 @@ def embedded_worker() -> bool:
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     init_engine()
     auth_mode()  # fail fast on a bad setting
+    from . import plugins
+
+    plugins.load()
     stop = asyncio.Event()
     task = asyncio.create_task(run_worker(stop)) if embedded_worker() else None
     if task:
@@ -59,7 +63,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
     allow_credentials=True,  # SSO session cookies when the portal and API share the proxy
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -125,6 +129,121 @@ def me(request: Request) -> dict:
     return {"subject": who.subject, "roles": sorted(who.roles), "mode": who.mode, "tenant": who.tenant,
             "tenant_name": (info or {}).get("name"), "tenancy": "multi" if tenancy.multi() else "single",
             "platform_admin": who.platform}
+
+
+@app.get("/auth/oidc/config")
+def oidc_config() -> dict:
+    """Public: what the portal needs to start single sign-on (Authorization Code + PKCE). No secrets."""
+    from . import oidc
+
+    if auth_mode() != "oidc":
+        raise HTTPException(404, "Single sign-on (OIDC) is not configured")
+    try:
+        return oidc.public_config()
+    except (oidc.OidcError, httpx.HTTPError) as exc:
+        raise HTTPException(503, f"Identity provider not reachable: {exc}") from exc
+
+
+# ---------------------------------------------------------------- SCIM 2.0 (scim.py)
+
+
+def _scim(request: Request, call):
+    from fastapi.responses import JSONResponse
+
+    from . import scim
+
+    try:
+        tenant = scim.authorize(request.headers.get("authorization", ""))
+        result = call(tenant)
+    except scim.ScimError as exc:
+        return JSONResponse({"schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"], "status": str(exc.status),
+                             "detail": exc.detail}, status_code=exc.status, media_type="application/scim+json")
+    if result is None:
+        return JSONResponse(None, status_code=204)
+    return JSONResponse(result, media_type="application/scim+json",
+                        status_code=201 if request.method == "POST" else 200)
+
+
+@app.get("/scim/v2/ServiceProviderConfig")
+def scim_config(request: Request):
+    from . import scim
+
+    return _scim(request, lambda t: scim.SERVICE_PROVIDER_CONFIG)
+
+
+@app.get("/scim/v2/Users")
+def scim_users(request: Request, filter: str | None = None, startIndex: int = 1, count: int = 100):  # noqa: A002,N803
+    from . import scim
+
+    return _scim(request, lambda t: scim.list_users(t, filter, startIndex, min(count, 200)))
+
+
+@app.post("/scim/v2/Users")
+async def scim_user_create(request: Request):
+    from . import scim
+
+    body = await request.json()
+    return _scim(request, lambda t: scim.create_user(t, body))
+
+
+@app.get("/scim/v2/Users/{user_id}")
+def scim_user_get(user_id: str, request: Request):
+    from . import scim
+
+    return _scim(request, lambda t: scim.get_user(t, user_id))
+
+
+@app.put("/scim/v2/Users/{user_id}")
+async def scim_user_put(user_id: str, request: Request):
+    from . import scim
+
+    body = await request.json()
+    return _scim(request, lambda t: scim.replace_user(t, user_id, body))
+
+
+@app.patch("/scim/v2/Users/{user_id}")
+async def scim_user_patch(user_id: str, request: Request):
+    from . import scim
+
+    body = await request.json()
+    return _scim(request, lambda t: scim.patch_user(t, user_id, body))
+
+
+@app.delete("/scim/v2/Users/{user_id}")
+def scim_user_delete(user_id: str, request: Request):
+    from . import scim
+
+    return _scim(request, lambda t: scim.delete_user(t, user_id))
+
+
+@app.get("/scim/v2/Groups")
+def scim_groups(request: Request, filter: str | None = None, startIndex: int = 1, count: int = 100):  # noqa: A002,N803
+    from . import scim
+
+    return _scim(request, lambda t: scim.list_groups(t, filter, startIndex, min(count, 200)))
+
+
+@app.post("/scim/v2/Groups")
+async def scim_group_create(request: Request):
+    from . import scim
+
+    body = await request.json()
+    return _scim(request, lambda t: scim.create_group(t, body))
+
+
+@app.patch("/scim/v2/Groups/{group_id}")
+async def scim_group_patch(group_id: str, request: Request):
+    from . import scim
+
+    body = await request.json()
+    return _scim(request, lambda t: scim.patch_group(t, group_id, body))
+
+
+@app.delete("/scim/v2/Groups/{group_id}")
+def scim_group_delete(group_id: str, request: Request):
+    from . import scim
+
+    return _scim(request, lambda t: scim.delete_group(t, group_id))
 
 
 class BootstrapRequest(BaseModel):
@@ -207,8 +326,11 @@ def revoke_token(token_id: int, who: Principal = Depends(admin)) -> dict:
 def meta(_: Principal = Depends(viewer)) -> dict:
     settings = get_settings()
     caps = service.capabilities()
+    from . import plugins
+
     return {
         "version": __version__,
+        "plugins": plugins.status(),
         "workspace_root": str(settings.workspace_root),
         "sources_root": str(settings.sources_root) if settings.sources_root else None,
         "max_parallel": settings.max_parallel,
@@ -641,45 +763,119 @@ class Decision(BaseModel):
 
 @app.post("/approvals/{approval_id}")
 def decide(approval_id: int, body: Decision, request: Request) -> dict:
-    who = principal(request)
-    if body.decision != "approved" and not (body.comment or "").strip():
-        raise HTTPException(422, "A comment is required when requesting changes or rejecting")
-    with session_scope() as s:
-        appr = s.get(Approval, approval_id)
-        if appr is None or not who.can_see(tenancy.run_tenant(appr.run_id)):
-            raise HTTPException(404, "Approval not found")
-        if not who.has(appr.approver_role):
-            raise HTTPException(403, f"Only '{appr.approver_role}' (or admin) can decide this approval")
-        if appr.status != "pending":
-            raise HTTPException(409, f"Already {appr.status}")
-        node = s.scalar(select(Node).where(Node.run_id == appr.run_id, Node.key == appr.node_key))
-        if body.decision == "changes_requested" and not (node and (node.params or {}).get("fix_targets")):
-            raise HTTPException(422, "This approval cannot send work back; approve or reject it")
-        appr.status = body.decision
-        appr.comment = body.comment
-        appr.decided_by = who.subject
-        appr.decided_at = datetime.now(UTC)
-        run_id, title, node_key, rnd = appr.run_id, appr.title, appr.node_key, appr.round
-        run = s.get(Run, run_id)
-        project = s.get(Project, run.project_id) if run else None
-        product_dir = project.workspace_path if project else None
-        cr_ref = (project.intake or {}).get("cr_ref") if project else None
-    from .runner import emit_event
+    from . import approvals
 
-    label = {"approved": "Approved", "changes_requested": "Changes requested", "rejected": "Rejected"}[body.decision]
-    emit_event(run_id, f"{label} by {who.subject}: {title}{' — ' + body.comment if body.comment else ''}",
-               "info" if body.decision == "approved" else "warn")
-    audit.record(who.subject, f"approval.{body.decision}", f"run:{run_id}",
-                 {"approval": approval_id, "title": title, "comment": body.comment})
-    if product_dir:
-        governance.append(product_dir, "decision", f"{label}: {title}", status=body.decision, actor=who.subject,
-                          run_id=run_id, detail={"approval": approval_id, "node": node_key, "round": rnd,
-                                                 "comment": body.comment})
-        if node_key in ("a.cr", "a.replatform") and cr_ref and body.decision != "changes_requested":
-            governance.cr_status(product_dir, cr_ref, "approved" if body.decision == "approved" else "rejected",
-                                 actor=who.subject, run_id=run_id, note=body.comment or "")
-    enqueue(run_id, "wake", who.subject)
+    who = principal(request)
+    try:
+        result = approvals.decide(approval_id, body.decision, body.comment, who)
+    except approvals.Refusal as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    enqueue(result["run_id"], "wake", who.subject)
     return {"ok": True}
+
+
+@app.post("/integrations/slack/actions")
+async def slack_actions(request: Request) -> dict:
+    """Slack button clicks. Signed by Slack; the clicking user must hold the approver role (same rules as the portal)."""
+    from . import approvals, chat, scim
+    from .auth import roles_for_identity
+
+    body = await request.body()
+    try:
+        chat.verify_slack({k.lower(): v for k, v in request.headers.items()}, body)
+        verb, approval_id, user_id = chat.parse_action(body)
+        if verb != "approve":
+            return {"text": "Open the approval in SpecLoom to request changes (a comment is required)."}
+        email = await asyncio.to_thread(chat.slack_user_email, user_id)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    active, groups = scim.status_for(email)
+    if active is False:
+        raise HTTPException(401, "This account was deactivated by your identity provider")
+    who = Principal(email, roles_for_identity(email, groups), "slack",
+                    (tenancy.for_email(email) or "default") if tenancy.multi() else "default")
+    try:
+        result = approvals.decide(approval_id, "approved", None, who, via="slack")
+    except approvals.Refusal as exc:
+        return {"replace_original": False, "text": f"Not approved: {exc}"}
+    enqueue(result["run_id"], "wake", email)
+    return {"replace_original": True, "text": f"Approved by {email} in Slack."}
+
+
+class WebhookBody(BaseModel):
+    url: str = Field(min_length=10, max_length=500)
+    events: list[str] = Field(default_factory=list, max_length=20)
+
+
+@app.post("/webhooks", status_code=201)
+def webhook_create(body: WebhookBody, who: Principal = Depends(admin)) -> dict:
+    """Subscribe a URL to events; payloads are signed with X-SpecLoom-Signature (secret shown once)."""
+    from . import integrations
+
+    try:
+        row = integrations.subscribe(body.url, body.events, who.subject, who.tenant,
+                                     service.capabilities().get("secret_public_key"))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    audit.record(who.subject, "webhook.create", f"webhook:{row['id']}", {"url": body.url, "events": body.events})
+    return row
+
+
+@app.get("/webhooks")
+def webhook_list(who: Principal = Depends(admin)) -> list[dict]:
+    from .models import WebhookSubscription
+
+    with session_scope() as s:
+        return [{"id": w.id, "url": w.url, "events": w.events, "active": w.active, "last_status": w.last_status}
+                for w in s.scalars(select(WebhookSubscription).where(WebhookSubscription.tenant == who.tenant))]
+
+
+@app.post("/webhooks/{webhook_id}/disable")
+def webhook_disable(webhook_id: int, who: Principal = Depends(admin)) -> dict:
+    from .models import WebhookSubscription
+
+    with session_scope() as s:
+        row = s.get(WebhookSubscription, webhook_id)
+        if row is None or row.tenant != who.tenant:
+            raise HTTPException(404, "Webhook not found")
+        row.active = False
+    audit.record(who.subject, "webhook.disable", f"webhook:{webhook_id}")
+    return {"ok": True}
+
+
+@app.get("/integrations/links")
+def integration_links(prefix: str = "", who: Principal = Depends(viewer)) -> list[dict]:
+    """Where each CR / dependency lives in Jira, Azure Boards or ServiceNow."""
+    from . import integrations
+
+    return integrations.links(who.tenant, prefix)
+
+
+class DelegationBody(BaseModel):
+    to_subject: str = Field(min_length=3, max_length=200)
+    role: str = Field(min_length=3, max_length=40)
+    until: datetime
+    reason: str = Field(default="", max_length=1000)
+
+
+@app.post("/delegations", status_code=201)
+def delegate(body: DelegationBody, who: Principal = Depends(viewer)) -> dict:
+    """Hand one of your approver roles to someone else until a date (holiday cover). Audited."""
+    from .models import Delegation
+
+    if not who.has(body.role) or body.role == "admin":
+        raise HTTPException(403, f"You can only delegate a role you hold (not admin): {body.role}")
+    until = body.until if body.until.tzinfo else body.until.replace(tzinfo=UTC)
+    if until <= datetime.now(UTC) or (until - datetime.now(UTC)).days > 90:
+        raise HTTPException(422, "A delegation ends in the future and lasts at most 90 days")
+    with session_scope() as s:
+        row = Delegation(tenant=who.tenant, from_subject=who.subject, to_subject=body.to_subject.lower(),
+                         role=body.role, until=until, reason=body.reason)
+        s.add(row)
+        s.flush()
+        rid = row.id
+    audit.record(who.subject, "delegation.create", f"delegation:{rid}", body.model_dump(mode="json"))
+    return {"id": rid}
 
 
 # ---------------------------------------------------------------- keys (secrets_store.py)

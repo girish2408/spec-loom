@@ -50,6 +50,21 @@ security:
     dast:                     # attack the running app (banks: Burp Suite Enterprise, Invicti)
       zap-baseline: { fail_on: high }     # first environment, after it is live
     api: [schemathesis]       # contract fuzzing against the live API (contract gate)
+    # Commercial tools plug in here. Each runs in the sandbox with only the keys it lists; its exit code decides,
+    # and an optional SARIF file adds the findings to docs/security/code-analysis.md. Examples:
+    #   - name: snyk
+    #     category: sca
+    #     run: "snyk test --all-projects --severity-threshold=high --sarif-file-output=docs/security/sarif/snyk.sarif"
+    #     sarif: docs/security/sarif/snyk.sarif
+    #     env: [SNYK_TOKEN]
+    #   - name: checkmarx
+    #     category: sast
+    #     run: "cx scan create --project-name {product} -s . --branch main --scan-types sast --report-format sarif --output-path docs/security/sarif --threshold 'sast-high=1'"
+    #     sarif: docs/security/sarif/cx_result.sarif
+    #     env: [CX_BASE_URI, CX_CLIENT_ID, CX_CLIENT_SECRET, CX_TENANT]
+    # SonarQube is native (no custom entry): under sast add
+    #   sonarqube: { project_key: my-app, url_env: SONAR_HOST_URL, token_env: SONAR_TOKEN }   # runs sonar-scanner and waits for the quality gate
+    #   sonarqube: { mode: gate_only, project_key: my-app, branch: main }                       # your CI scans; SpecLoom reads the gate
     custom: []                # e.g. { name: checkmarx, run: "cx scan create ...", env: [CX_APIKEY], category: sast }
 cost:
   project_budget_usd: 200

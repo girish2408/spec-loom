@@ -70,6 +70,11 @@ def write_request(product: Path, params: dict[str, Any], title: str) -> None:
         contract.write_text(yaml.safe_dump({a.get("id", f"A{i}"): None for i, a in enumerate(asks, 1)},
                                            sort_keys=False), encoding="utf-8")
     _log(product, ask_id, f"requested {len(asks)} item(s) from {params.get('owner', 'the providing team')}")
+    from . import integrations
+
+    integrations.emit("external.opened", {"ask_id": ask_id, "title": title, "asks": asks, "product": product.name,
+                                          "owner": params.get("owner"), "run_id": params.get("run_id")},
+                      str(params.get("tenant") or "default"))
 
 
 def _check(product: Path, ask: dict[str, Any], answers: dict[str, Any], tenant: str) -> tuple[str, str]:
@@ -127,7 +132,7 @@ def check(run_id: int, node: Any, ctx: dict[str, Any]) -> tuple[bool, str] | Non
     if params.get("wait") != "external":
         return None  # review windows are resolved by a person (API), nothing to poll
     product = Path(ctx["product_dir"])
-    write_request(product, params, node.title)
+    write_request(product, {**params, "run_id": run_id, "tenant": ctx.get("tenant", "default")}, node.title)
     status = evaluate(product, params, ctx.get("tenant", "default"))
     previous = params.get("last_check")
     snapshot = json.dumps([r["state"] for r in status["results"]])

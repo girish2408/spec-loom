@@ -770,6 +770,8 @@ def compile_graph(
         nodes = _graph_adopt_in_place(intake, stack, org)
     else:
         nodes = _graph_adopt(intake, stack, org, env)
+    external_waits(nodes, intake)
+    human_lanes(nodes, intake)
     platform_templates(nodes, org, intake.deploy_target)
     apply_playbooks(nodes, org, {"product": intake.name, "change_id": change_id, "cloud": env["cloud"]["name"],
                                  "region": _region(intake, env)}, lessons)
@@ -781,6 +783,42 @@ def compile_graph(
     schedule_hints(nodes)
     validate(nodes)
     return nodes
+
+
+RELEASE_POINTS = ("a.release", "g.pr", "g.merge", "a.merge")
+
+
+def external_waits(nodes: list[NodeSpec], intake: Intake) -> None:
+    """External dependencies wait (no slot) in parallel with the build; the release point waits for them."""
+    if not intake.external_dependencies:
+        return
+    keys = []
+    for i, dep in enumerate(intake.external_dependencies, 1):
+        ask_id = str(dep.get("ask_id") or f"EXT-{i:03d}")
+        key = f"x.{ask_id.lower()}"
+        nodes.append(NodeSpec(key, f"{ask_id} · {dep.get('title', 'External dependency')}"[:220], 2, "governance",
+                              "external", "wait", [], [], "Waiting for another team (fixed asks, proven by checks).",
+                              params={"wait": "external", "ask_id": ask_id, "title": dep.get("title"),
+                                      "owner": dep.get("owner", "the providing team"), "asks": dep.get("asks") or [],
+                                      "estimate_h": float(dep.get("lead_time_h", 24))}))
+        keys.append(key)
+    target = next((n for p in RELEASE_POINTS for n in nodes if n.key == p), None)
+    if target is not None:
+        target.depends_on = [*target.depends_on, *keys]
+
+
+def human_lanes(nodes: list[NodeSpec], intake: Intake) -> None:
+    """Hybrid delivery: build tasks in these lanes are done by people. They wait (no agent, no slot) until the
+    assignee marks them done; the same gates (tests, review, security) then check their work."""
+    lanes = set(intake.human_lanes)
+    if not lanes:
+        return
+    for node in nodes:
+        if node.handler == "agent" and node.params.get("playbook") == "build" and node.lane in lanes:
+            node.handler = "wait"
+            node.params.update({"wait": "human", "assignee": f"{node.lane} team",
+                                "estimate_h": node.params.get("estimate_h", 4.0) * 4})
+            node.title = f"👤 {node.title}"[:220]
 
 
 CI_TEMPLATES = {"azure": ("azure-pipelines.yml", "ci-azure-pipelines.yml"), "gitlab": (".gitlab-ci.yml", "ci-gitlab.yml")}

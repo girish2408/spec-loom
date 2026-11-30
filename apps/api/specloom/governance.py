@@ -139,10 +139,26 @@ def append(product_path: str | Path, kind: str, title: str, *, status: str | Non
                 s.add(row)
                 s.flush()
                 row.hash = _digest(row.prev_hash, _hash_fields(row))
-                return ref
+                tenant, name = row.tenant, row.product_name
+            _publish(kind, ref, title, status, detail or {}, tenant, name, key, run_id)
+            return ref
         except IntegrityError:  # another process appended the same seq; retry on top of it
             time.sleep(0.05 * (attempt + 1))
     raise RuntimeError("Could not append to the ledger")
+
+
+def _publish(kind: str, ref: str, title: str, status: str | None, detail: dict[str, Any], tenant: str, name: str,
+             key: str, run_id: int | None) -> None:
+    """Ledger entries that other tools care about go to the outbox (integrations.py)."""
+    from . import integrations
+
+    data = {"product": name or key, "product_path": key, "ref": ref, "title": title, "status": status,
+            "run_id": run_id, "description": detail.get("description") or detail.get("summary") or ""}
+    if kind == "change_request":
+        first = status == "proposed" and not detail.get("note")
+        integrations.emit("cr.raised" if first else "cr.status", data, tenant)
+    elif kind in ("deviation", "release"):
+        integrations.emit(kind, {**data, "detail": detail}, tenant)
 
 
 def entries(product_path: str | Path) -> list[dict[str, Any]]:

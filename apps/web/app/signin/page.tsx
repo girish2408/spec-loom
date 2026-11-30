@@ -2,10 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError, Me, setToken } from "@/lib/api";
+import { OidcConfig, ssoConfig, startSso } from "@/lib/sso";
 
 export default function SignIn() {
   const [token, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [sso, setSso] = useState<OidcConfig | null>(null);
+
+  useEffect(() => {
+    ssoConfig().then(setSso);
+  }, []);
 
   useEffect(() => {
     // `specloom start` opens /signin#token=… — the fragment never reaches a server log
@@ -45,6 +51,15 @@ export default function SignIn() {
         for this browser tab. If your company uses single sign-on, open SpecLoom through the SSO address instead.
       </p>
       {error && <div className="alert alert-err">{error}</div>}
+      {sso && (
+        <>
+          <button className="btn btn-primary btn-lg"
+            onClick={() => startSso(sso, new URLSearchParams(window.location.search).get("next") || "/")}>
+            Sign in with your company account
+          </button>
+          <p className="muted small">Or, for automation and service accounts, use an access token:</p>
+        </>
+      )}
       <label className="field">
         <span>Access token</span>
         <input type="text" value={token} onChange={(e) => setValue(e.target.value)} placeholder="slt_…" autoComplete="off" />

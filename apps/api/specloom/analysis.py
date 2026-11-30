@@ -225,6 +225,14 @@ async def run_static(product: Path, toolchain: dict[str, Any], sh: Shell, emit: 
     if chain.get("sbom"):
         plan.append(("sbom", "supply_chain", "syft", chain,
                      f"syft dir:. -q --exclude ./node_modules/** -o cyclonedx-json={SEC_DIR}/sbom.cdx.json"))
+    if "sonarqube" in sast:  # native connector: the scanner waits for the quality gate and fails with it
+        cfg = sast["sonarqube"] or {}
+        key = cfg.get("project_key") or product.name
+        plan.append(("sonarqube", "sast", "" if cfg.get("mode") == "gate_only" else "sonar-scanner",
+                     {**cfg, "env": [cfg.get("url_env", "SONAR_HOST_URL"), cfg.get("token_env", "SONAR_TOKEN")]},
+                     f"sonar-scanner -Dsonar.projectKey={key} -Dsonar.host.url=${cfg.get('url_env', 'SONAR_HOST_URL')} "
+                     f"-Dsonar.token=${cfg.get('token_env', 'SONAR_TOKEN')} -Dsonar.qualitygate.wait=true "
+                     "-Dsonar.qualitygate.timeout=600 -Dsonar.exclusions=docs/**,**/node_modules/**"))
     for custom in toolchain.get("custom") or []:
         plan.append((str(custom.get("name", "custom")), str(custom.get("category", "custom")), "", custom,
                      str(custom.get("run", "true"))))
@@ -256,6 +264,11 @@ async def run_static(product: Path, toolchain: dict[str, Any], sh: Shell, emit: 
             result.findings = parse_sarif(sarif, tool)
             if code != 0 and not result.findings and not sarif.is_file():
                 result.status, result.note = "error", f"exit {code}: {out[-300:]}"
+        elif tool == "sonarqube" and cfg.get("mode") == "gate_only":
+            result.status, result.note = sonar_gate(cfg)
+        elif tool == "sonarqube":
+            if code != 0:
+                result.status, result.note = "failed", f"SonarQube quality gate failed or did not finish: {out[-400:]}"
         else:  # custom command: its exit code decides; an optional SARIF file adds the details
             if cfg.get("sarif"):
                 result.findings = parse_sarif(product / str(cfg["sarif"]), tool)
@@ -267,6 +280,28 @@ async def run_static(product: Path, toolchain: dict[str, Any], sh: Shell, emit: 
             result.status = "failed"
         results.append(result)
     return results
+
+
+def sonar_gate(cfg: dict[str, Any]) -> tuple[str, str]:
+    """gate_only mode: the company's CI already analyses with SonarQube; read the quality gate of this branch."""
+    import os
+
+    import httpx
+
+    url = os.environ.get(str(cfg.get("url_env", "SONAR_HOST_URL")), "").rstrip("/")
+    token = os.environ.get(str(cfg.get("token_env", "SONAR_TOKEN")), "")
+    if not url.startswith("https://") or not token:
+        return "error", "SonarQube gate_only needs SONAR_HOST_URL (https) and SONAR_TOKEN"
+    params = {"projectKey": str(cfg.get("project_key", ""))}
+    if cfg.get("branch"):
+        params["branch"] = str(cfg["branch"])
+    try:
+        resp = httpx.get(f"{url}/api/qualitygates/project_status", params=params, auth=(token, ""), timeout=30)
+        resp.raise_for_status()
+        status = resp.json().get("projectStatus", {}).get("status", "NONE")
+    except httpx.HTTPError as exc:
+        return "error", f"SonarQube API: {exc}"
+    return ("passed", "quality gate OK") if status == "OK" else ("failed", f"quality gate {status}")
 
 
 def report_markdown(results: list[ToolResult], standards: list[str], title: str = "Code analysis") -> str:

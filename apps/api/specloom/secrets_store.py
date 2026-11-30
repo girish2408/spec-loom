@@ -36,6 +36,14 @@ class SecretError(ValueError):
 # ---------------------------------------------------------------------------- which names may be stored
 
 
+INTEGRATION_KEYS = (
+    "GITHUB_TOKEN", "GITLAB_TOKEN", "AZURE_DEVOPS_PAT", "AZURE_DEVOPS_ORG_URL",  # pull requests, Azure Boards
+    "JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "SERVICENOW_URL", "SERVICENOW_USER", "SERVICENOW_PASSWORD",
+    "SONAR_HOST_URL", "SONAR_TOKEN", "SNYK_TOKEN", "CX_BASE_URI", "CX_CLIENT_ID", "CX_CLIENT_SECRET", "CX_TENANT",
+    "SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET",
+)
+
+
 def allowed_names() -> list[str]:
     """Only credentials SpecLoom knows how to scope; never arbitrary environment variables (no PATH, no LD_*)."""
     from . import packs
@@ -43,6 +51,7 @@ def allowed_names() -> list[str]:
 
     names = {n for group in MODEL_ENV.values() for n in group} | set(BEDROCK_IAM_ENV)
     names |= {"GENERIC_API_KEY", "GENERIC_BASE_URL", "GENERIC_MODEL", "EXPO_TOKEN"}
+    names |= set(INTEGRATION_KEYS)
     for cloud in packs.list_clouds():
         for cred in cloud.get("credentials", []):
             names |= {cred, f"DEPLOY_{cred}"}

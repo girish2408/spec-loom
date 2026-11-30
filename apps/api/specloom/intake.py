@@ -45,6 +45,9 @@ class Intake(BaseModel):
     modernize_to: Literal["java21", "angular", "dotnet8"] | None = None  # modernisation playbook (change_type)
     deliver_as: Literal["merge", "pull_request"] | None = None  # default: pull request for a Git URL target
     programme: str | None = Field(default=None, max_length=80, pattern=r"^[a-z0-9-]+$")  # multi-repo programme
+    # things another team must provide before release (waits.py): [{ask_id, title, owner, asks: [{id, ask, check}]}]
+    external_dependencies: list[dict] = Field(default_factory=list, max_length=20)
+    human_lanes: list[str] = Field(default_factory=list)  # lanes built by people, not agents (hybrid delivery)
     affected_lanes: list[str] = Field(default_factory=list)
     cr_ref: str | None = Field(default=None, pattern=r"^CR-\d{3,}$")  # a raised change request this run delivers
 

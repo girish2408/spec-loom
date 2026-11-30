@@ -13,10 +13,21 @@ HEADERS = [
     (b"referrer-policy", b"strict-origin-when-cross-origin"),
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=()"),
     (b"cross-origin-opener-policy", b"same-origin"),
-    (b"content-security-policy",
-     b"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-     b"connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
 ]
+
+
+def csp() -> bytes:
+    """connect-src also allows the identity provider (single sign-on token exchange) and any extra origins."""
+    from urllib.parse import urlparse
+
+    extra = [o for o in os.environ.get("SPECLOOM_CSP_CONNECT_EXTRA", "").split() if o.startswith("https://")]
+    issuer = urlparse(os.environ.get("SPECLOOM_OIDC_ISSUER", ""))
+    if issuer.scheme == "https" and issuer.netloc:
+        extra.append(f"https://{issuer.netloc}")
+    connect = " ".join(["'self'", *dict.fromkeys(extra)])
+    return (f"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' "
+            f"'unsafe-inline'; connect-src {connect}; frame-ancestors 'none'; base-uri 'self'; "
+            f"form-action 'self'").encode()
 HSTS = (b"strict-transport-security", b"max-age=31536000; includeSubDomains")
 
 
@@ -36,7 +47,7 @@ class SecureHeaders:
         async def wrapped(message):
             if message["type"] == "http.response.start":
                 present = {k.lower() for k, _ in message.get("headers", [])}
-                extra = [h for h in HEADERS if h[0] not in present]
+                extra = [h for h in [*HEADERS, (b"content-security-policy", csp())] if h[0] not in present]
                 if https:
                     extra.append(HSTS)
                 message = {**message, "headers": [*message.get("headers", []), *extra]}
