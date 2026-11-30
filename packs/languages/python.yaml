@@ -1,0 +1,27 @@
+id: python
+name: Python
+files: [pyproject.toml, requirements.txt, setup.cfg, Pipfile]
+runtime: { eol: python, default: "3.12", detect: [".python-version", "pyproject.toml:requires-python", "Dockerfile:FROM python"] }
+formatter: ruff format
+linter: ruff check (rules E,F,W,I,B,UP,S,SIM,RUF)
+type_checker: mypy --strict (or pyright strict)
+unit: pytest
+coverage: coverage.py via pytest-cov (branch coverage)
+sast: { semgrep: [p/python, p/owasp-top-ten], extra: bandit }
+dependency_audit: pip-audit (plus osv-scanner on the lockfile)
+lockfile: uv.lock or requirements.txt with hashes
+layout: "src/<package>/ for code, tests/ mirroring src/, pyproject.toml as the single config file"
+naming: "snake_case modules, functions and variables; PascalCase classes; UPPER_SNAKE constants; _private"
+commands:
+  format_check: ruff format --check .
+  lint: ruff check .
+  typecheck: mypy .
+  test: pytest -q --cov --cov-branch --cov-fail-under={coverage_min}
+  audit: pip-audit
+configs: [pyproject.toml]
+idioms:
+  - Type-annotate every public function; no bare `except:`; raise specific exceptions.
+  - Use dataclasses or pydantic models for structured data instead of loose dicts.
+  - Pin dependencies in a lockfile; never `pip install` at runtime.
+  - Use pathlib for paths, context managers for resources, f-strings for formatting.
+  - No mutable default arguments; no global state outside configuration.

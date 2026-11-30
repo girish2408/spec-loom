@@ -1,0 +1,25 @@
+id: kotlin
+name: Kotlin
+files: [build.gradle.kts, settings.gradle.kts]
+runtime: { eol: eclipse-temurin, default: "21", lts_only: true, detect: ["build.gradle.kts:jvmToolchain", "Dockerfile:FROM eclipse-temurin"] }
+formatter: ktlint (or ktfmt)
+linter: detekt
+type_checker: kotlinc with allWarningsAsErrors
+unit: JUnit 5 + Kotest assertions + MockK
+coverage: Kover
+sast: { semgrep: [p/kotlin, p/owasp-top-ten], extra: detekt security rules }
+dependency_audit: OWASP dependency-check (plus osv-scanner)
+lockfile: Gradle dependency locking + version catalog (gradle/libs.versions.toml)
+layout: "src/main/kotlin/<package>/<context>/{domain,application,adapters}; version catalog in gradle/libs.versions.toml"
+naming: "PascalCase classes; camelCase functions and properties; UPPER_SNAKE const val; lowercase packages"
+commands:
+  format_check: ./gradlew ktlintCheck
+  lint: ./gradlew detekt
+  typecheck: ./gradlew compileKotlin
+  test: ./gradlew test koverVerify
+  audit: ./gradlew dependencyCheckAnalyze
+configs: [build.gradle.kts, detekt.yml]
+idioms:
+  - val over var; data classes for values; sealed classes for closed hierarchies and results.
+  - No `!!`; model absence with nullable types and handle it.
+  - Structured concurrency with coroutines (no GlobalScope); suspend functions for I/O.

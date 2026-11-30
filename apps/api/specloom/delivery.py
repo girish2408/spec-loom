@@ -253,7 +253,28 @@ def signoff_docx(run_id: int) -> bytes:
         row = gt.add_row().cells
         row[0].text, row[1].text, row[2].text = title, status, detail
 
-    doc.add_heading("3. Security", 1)
+    doc.add_heading("3. Best-practice conformance", 1)
+    from . import practices
+
+    conf = practices.read_report(product)
+    if conf is None:
+        doc.add_paragraph("No practice-conformance report for this product yet.")
+    else:
+        doc.add_paragraph(f"Score {conf['score'] if conf['score'] is not None else 'n/a'} / 100 — "
+                          + ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in conf["counts"].items())
+                          + ". Required rules weigh 3, recommended 1; the full report is docs/quality/practices.md.")
+        pt = doc.add_table(rows=1, cols=2)
+        pt.style = "Light Grid Accent 1"
+        pt.rows[0].cells[0].text, pt.rows[0].cells[1].text = "Practice pack", "Score"
+        for pack_id, value in conf["by_pack"].items():
+            row = pt.add_row().cells
+            row[0].text, row[1].text = pack_id, "n/a" if value is None else str(value)
+        for r in conf["results"]:
+            if r["status"] in ("failed", "excluded"):
+                doc.add_paragraph(f"{r['rule']} {r['title']}: {r['status']} — {r['detail'][:200]}",
+                                  style="List Bullet")
+
+    doc.add_heading("4. Security", 1)
     report = product / "docs" / "security" / "code-analysis.md"
     if report.is_file():
         for line in report.read_text("utf-8").splitlines():
@@ -262,7 +283,7 @@ def signoff_docx(run_id: int) -> bytes:
     else:
         doc.add_paragraph("No code-analysis report found for this run.")
 
-    doc.add_heading("4. Approvals", 1)
+    doc.add_heading("5. Approvals", 1)
     at = doc.add_table(rows=1, cols=5)
     at.style = "Light Grid Accent 1"
     for cell, text in zip(at.rows[0].cells, ("Approval", "Decision", "By", "When", "Comment"), strict=True):
@@ -272,7 +293,7 @@ def signoff_docx(run_id: int) -> bytes:
         for i, value in enumerate(row_data):
             row[i].text = value
 
-    doc.add_heading("5. Deviations and open items", 1)
+    doc.add_heading("6. Deviations and open items", 1)
     deviations = [e for e in governance.entries(product) if e["kind"] == "deviation"]
     for e in deviations:
         doc.add_paragraph(f"{e['ref']}: {e['title']} — {(e.get('detail') or {}).get('reason', '')}",
@@ -285,9 +306,9 @@ def signoff_docx(run_id: int) -> bytes:
     if not deviations and not any(((w.params or {}).get("evidence") or {}).get("unproven") for w in waits):
         doc.add_paragraph("None.")
 
-    doc.add_heading("6. Sign-off", 1)
+    doc.add_heading("7. Sign-off", 1)
     doc.add_paragraph("By signing, the client accepts the scope in section 1 as delivered, subject to the open "
-                      "items in section 5.")
+                      "items in section 6.")
     st = doc.add_table(rows=3, cols=4)
     st.style = "Table Grid"
     for cell, text in zip(st.rows[0].cells, ("Role", "Name", "Signature", "Date"), strict=True):

@@ -16,6 +16,10 @@ Cloud = Literal["railway", "azure", "aws", "gcp"]
 _GIT_URL = re.compile(r"^(https://|git@)[\w.@:/\-~]+(\.git)?/?$")
 
 
+PRACTICE_OPTIONS = {"public", "pwa", "offline", "events", "ai", "gitops", "multi-tenant", "pii", "payments",
+                    "feature-flags", "chaos", "graphql", "grpc"}
+
+
 class Intake(BaseModel):
     door: Door
     name: str = Field(min_length=2, max_length=120)
@@ -49,6 +53,9 @@ class Intake(BaseModel):
     external_dependencies: list[dict] = Field(default_factory=list, max_length=20)
     human_lanes: list[str] = Field(default_factory=list)  # lanes built by people, not agents (hybrid delivery)
     cost_center: str | None = Field(default=None, max_length=60)  # chargeback (GET /chargeback)
+    # turns on optional practice rules (practices.md): public, pwa, offline, events, ai, gitops, multi-tenant, pii,
+    # payments, feature-flags, chaos
+    practice_options: list[str] = Field(default_factory=list, max_length=20)
     affected_lanes: list[str] = Field(default_factory=list)
     cr_ref: str | None = Field(default=None, pattern=r"^CR-\d{3,}$")  # a raised change request this run delivers
 
@@ -64,6 +71,14 @@ class Intake(BaseModel):
         if len(cleaned) > 60:
             raise ValueError("At most 60 features per run; split the product into releases")
         return cleaned
+
+    @field_validator("practice_options")
+    @classmethod
+    def _clean_options(cls, value: list[str]) -> list[str]:
+        bad = [v for v in value if v not in PRACTICE_OPTIONS]
+        if bad:
+            raise ValueError(f"Unknown practice options {bad}; choose from {', '.join(sorted(PRACTICE_OPTIONS))}")
+        return sorted(set(value))
 
     @model_validator(mode="after")
     def _door_rules(self) -> Intake:

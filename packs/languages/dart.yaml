@@ -1,0 +1,25 @@
+id: dart
+name: Dart / Flutter
+aliases: [flutter]
+files: [pubspec.yaml]
+runtime: { eol: flutter, default: "3.35", policy: latest-stable, detect: ["pubspec.yaml:environment.sdk"] }
+formatter: dart format
+linter: dart analyze with very_good_analysis (or flutter_lints) at error level
+type_checker: dart analyze (sound null safety)
+unit: flutter_test / package:test, mocktail
+coverage: flutter test --coverage (lcov)
+sast: { semgrep: [p/secrets], extra: "dart analyze security lints + MobSF static scan (no maintained Semgrep Dart ruleset)" }
+dependency_audit: osv-scanner on pubspec.lock
+lockfile: pubspec.lock
+layout: "lib/src/<feature>/{data,domain,presentation}; lib/<package>.dart exports; test/ mirrors lib/; integration_test/"
+naming: "UpperCamelCase types; lowerCamelCase members and constants; snake_case file and directory names"
+commands:
+  format_check: dart format --output=none --set-exit-if-changed .
+  lint: flutter analyze --fatal-infos
+  typecheck: flutter analyze
+  test: flutter test --coverage
+  audit: osv-scanner --lockfile=pubspec.lock
+configs: [analysis_options.yaml, pubspec.yaml]
+idioms:
+  - const constructors wherever possible; immutable state; one state-management approach per app (Riverpod or Bloc).
+  - No `!` on nullable values without a proven invariant; no dynamic.

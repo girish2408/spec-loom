@@ -324,7 +324,7 @@ class RunManager:
         await emit("info", f"Gate started: {n['title']}")
         gate_ctx = GateContext(
             product_dir=product_dir, source_dir=ctx["source_dir"],
-            params={**(n["params"] or {}), "features": ctx["product"].get("features", [])},
+            params={**(n["params"] or {}), "features": ctx["product"].get("features", []), "intake": ctx["product"]},
             stack=ctx["stack"], guardrails=ctx["guardrails"], org=ctx["org"],
             simulated=ctx["harness_id"] == "simulated", branch=ctx["branch"],
             run_results={x.key: x.status for x in self._nodes(run_id)}, run_id=run_id, tenant=ctx["tenant"],

@@ -1,0 +1,25 @@
+id: swift
+name: Swift
+files: [Package.swift, "*.xcodeproj", Project.swift]
+runtime: { eol: swift, default: "6.0", policy: latest-xcode, detect: ["Package.swift:swift-tools-version"] }
+formatter: swift-format
+linter: SwiftLint (strict)
+type_checker: Swift compiler with strict concurrency checking (Swift 6 language mode)
+unit: Swift Testing (XCTest for UI tests)
+coverage: xcodebuild -enableCodeCoverage + xccov
+sast: { semgrep: [p/swift], extra: MobSF static scan }
+dependency_audit: osv-scanner on Package.resolved
+lockfile: Package.resolved
+layout: "Feature modules as Swift packages (Packages/<Feature>), App target thin; Sources/ and Tests/ per package"
+naming: "UpperCamelCase types and protocols; lowerCamelCase functions, properties and enum cases; Swift API Design Guidelines"
+commands:
+  format_check: swift format lint --recursive .
+  lint: swiftlint --strict
+  typecheck: swift build
+  test: swift test --enable-code-coverage
+  audit: osv-scanner --lockfile=Package.resolved
+configs: [.swiftlint.yml, .swift-format]
+idioms:
+  - Value types (struct, enum) by default; actors for shared mutable state; async/await over callbacks.
+  - No force unwrap (!) or try! outside tests.
+  - SwiftUI views small and stateless; state in observable models.

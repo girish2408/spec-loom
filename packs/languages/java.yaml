@@ -1,0 +1,26 @@
+id: java
+name: Java
+files: [pom.xml, build.gradle, build.gradle.kts]
+runtime: { eol: eclipse-temurin, default: "21", lts_only: true, detect: ["pom.xml:java.version", "build.gradle:languageVersion", "Dockerfile:FROM eclipse-temurin"] }
+formatter: google-java-format (spotless)
+linter: checkstyle + PMD + error-prone
+type_checker: javac -Xlint:all -Werror (plus NullAway)
+unit: JUnit 5 + AssertJ + Mockito
+coverage: JaCoCo
+sast: { semgrep: [p/java, p/owasp-top-ten], extra: spotbugs + find-sec-bugs }
+dependency_audit: OWASP dependency-check (plus osv-scanner)
+lockfile: Maven/Gradle dependency locking (gradle --write-locks) or a pinned BOM
+layout: "Maven standard layout: src/main/java/<group>/<context>/{domain,application,adapters}, src/test/java mirrors main"
+naming: "PascalCase classes; camelCase methods and fields; UPPER_SNAKE constants; lowercase reverse-domain packages"
+commands:
+  format_check: mvn -q spotless:check
+  lint: mvn -q checkstyle:check pmd:check
+  typecheck: mvn -q -DskipTests compile
+  test: mvn -q verify
+  audit: mvn -q org.owasp:dependency-check-maven:check -DfailBuildOnCVSS=7
+configs: [pom.xml|build.gradle.kts]
+idioms:
+  - Records for immutable data; Optional only as a return type; no null returns from public APIs.
+  - Constructor injection only; no field injection; final fields.
+  - Checked exceptions only for recoverable conditions; never swallow exceptions.
+  - Use java.time; try-with-resources for anything closeable.

@@ -851,7 +851,53 @@ async def _cross_contracts(ctx: GateContext, emit: Emit) -> GateResult:
     return GateResult(True, f"All cross-repo contracts in programme '{name}' still hold")
 
 
+async def _eol(ctx: GateContext, emit: Emit) -> GateResult:
+    from .. import eol
+
+    found = await asyncio.to_thread(eol.detect, ctx.product_dir)
+    problems = eol.check(found) + eol.check_stack(ctx.stack)
+    for item in found[:30]:
+        await emit("debug", f"{item['product']} {item['cycle']} ({item['file']})")
+    if problems:
+        for p in problems:
+            await emit("error", f"{p['file']}: {p['problem']}")
+        return GateResult(False, "Past end of life (support, security fixes and patches have stopped):\n" +
+                          "\n".join(f"- {p['file']}: {p['problem']}" for p in problems[:20]))
+    data = eol.data()
+    return GateResult(True, f"{len(found)} version declaration(s) checked; none past end of life "
+                            f"(end-of-life data {data['checked']}, {data['source'] or 'endoflife.date'})")
+
+
+async def _practices(ctx: GateContext, emit: Emit) -> GateResult:
+    """Every applicable practice rule is checked; a failed required rule fails the gate (fix loop)."""
+    from .. import practices
+
+    lanes = list((ctx.stack.get("lanes") or {}).keys())
+    scope = practices.scope_for(ctx.params.get("intake") or {}, ctx.stack, ctx.params.get("lanes") or lanes)
+
+    async def run(cmd: str) -> tuple[int, str]:
+        await emit("info", f"$ {cmd}")
+        return await _sh(cmd, ctx.product_dir, timeout=900, label="practices", tenant=ctx.tenant)
+
+    report = await practices.evaluate(ctx.product_dir, scope, ctx.org, run=None if ctx.simulated else run,
+                                      gate_results=ctx.run_results)
+    await asyncio.to_thread(practices.write_report, ctx.product_dir, report)
+    await _commit_reports(ctx.product_dir, [practices.REPORT_MD, practices.REPORT_JSON],
+                          "docs: practice conformance report")
+    failed = report["required_failed"]
+    head = f"Practice conformance {report['score']}/100 ({report['counts']['passed']} passed, " \
+           f"{report['counts']['failed']} failed, {report['counts']['not_run']} not run)"
+    if ctx.simulated:
+        return GateResult(True, head + " — simulated run: reported, not enforced")
+    if failed:
+        return GateResult(False, head + ". Required rules failing:\n" +
+                          "\n".join(f"- {r['rule']} {r['title']}: {r['detail']}" for r in failed[:25]))
+    return GateResult(True, head + ". All required rules pass. Report: docs/quality/practices.md")
+
+
 _GATES = {
+    "eol": _eol,
+    "practices": _practices,
     "spec_consistency": _spec_consistency,
     "contract_freeze": _contract_freeze,
     "test_suite": _test_suite,

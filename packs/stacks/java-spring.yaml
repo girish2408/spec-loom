@@ -1,10 +1,12 @@
 id: java-spring
+tier: community
+kind: fullstack
 name: Java 21 + Spring Boot
-description: Spring Boot 3 on Java 21 (LTS), React or Angular web, PostgreSQL. Common bank and enterprise standard.
+description: Spring Boot 4.1+ on Java 21 (LTS), React or Angular web, PostgreSQL. Common bank and enterprise standard.
 layers:
-  web: { framework: "React 19 + TypeScript (or Angular 18)", ui: "company design system", tests: "Vitest + Playwright" }
+  web: { framework: "React 19 + TypeScript (or Angular 21)", ui: "company design system", tests: "Vitest + Playwright" }
   mobile: { framework: "React Native + Expo", tests: "Jest + Maestro" }
-  backend: { framework: "Spring Boot 3 (Java 21), Spring Security, Spring Data JPA", tests: "JUnit 5 + Testcontainers", build: "Maven" }
+  backend: { framework: "Spring Boot 4 (Java 21), Spring Security, Spring Data JPA", tests: "JUnit 5 + Testcontainers", build: "Maven" }
   data: { primary: "PostgreSQL 16", cache: "Redis 7", migrations: "Flyway" }
   infra: { iac: "Terraform", deploy: "Helm on Kubernetes or containers", local: "Docker Compose", ci: "GitHub Actions / Azure DevOps / GitLab" }
 lanes:
@@ -15,3 +17,31 @@ lanes:
   android: { owns: ["apps/mobile/android/**"], test: "npm --prefix apps/mobile test" }
   infra: { owns: ["infra/**", "deploy/helm/**", "docker-compose.yml", ".github/**", "azure-pipelines.yml", ".gitlab-ci.yml"], test: "docker compose config -q" }
   docs: { owns: ["docs/**", "README.md"] }
+toolchain:
+  backend:
+    language: java
+    version: "21"
+    framework: Spring Boot 4.1
+    frameworks: { spring-boot: "4.1" }
+    integration: Spring Boot Test + Testcontainers (PostgreSQL)
+    e2e: Playwright against the running stack (tests/e2e)
+    build: mvn -B verify (Spring Boot plugin, layered jar)
+    container: eclipse-temurin:21-jre (or distroless java21) multi-stage, non-root, read-only filesystem
+    architecture: { tool: ArchUnit, config: services/api/src/test/java/**/ArchitectureTest.java }
+  web:
+    language: typescript
+    version: "22"
+    framework: React (Vite)
+    integration: Vitest + Testing Library + MSW
+    e2e: Playwright (+ axe, screenshots)
+    build: vite build
+    container: nginx-unprivileged serving the static build
+    architecture: { tool: dependency-cruiser, config: apps/web/.dependency-cruiser.cjs }
+  mobile:
+    language: typescript
+    version: "22"
+    framework: React Native + Expo
+    integration: Jest + React Native Testing Library
+    e2e: Maestro flows
+    build: eas build
+    container: "n/a: mobile apps ship through the app stores (EAS Submit)"

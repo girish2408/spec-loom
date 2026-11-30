@@ -15,7 +15,7 @@ approval_chain:
 standards:
   security: OWASP ASVS L1
   test_coverage_min: 80
-  accessibility: WCAG 2.1 AA
+  accessibility: WCAG 2.2 AA
   design_system: "Tokens generated in W2; brand colours from intake"
 delivery:
   branching: "trunk-based; change/<id>-<slug> branches"

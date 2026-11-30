@@ -221,6 +221,55 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if all(ok for name, ok, _ in checks if name not in (f"Port {args.port} free", "A model key")) else 1
 
 
+def cmd_stack(args: argparse.Namespace) -> int:
+    from . import stackspec
+    from .packs import list_stacks
+
+    if args.action == "draft":
+        result = stackspec.draft(args.describe, Path(args.repo).resolve() if args.repo else None, args.id)
+        if args.out:
+            Path(args.out).write_text(result["yaml"], encoding="utf-8")
+            print(f"Draft written to {args.out}")
+        else:
+            print(result["yaml"])
+        print("\nStill to fill in before it is supported:" if result["problems"] else "\nThe draft validates.")
+        for problem in result["problems"]:
+            print(f"  - {problem}")
+        return 0
+    rows = stackspec.matrix(list_stacks())
+    if args.action == "matrix":
+        print(stackspec.matrix_markdown(rows))
+        return 0
+    bad = [r for r in rows if not r["supported"]]
+    for r in rows:
+        print(f"{'OK ' if r['supported'] else 'BAD'} {r['id']:<22} {r['tier']:<12} " + "; ".join(r["problems"]))
+    return 1 if bad else 0
+
+
+def cmd_practices(args: argparse.Namespace) -> int:
+    import asyncio
+
+    from . import practices
+    from .packs import get_stack
+
+    folder = Path(args.folder).resolve()
+    stack = get_stack(args.stack)
+    layers = [x for x in args.layers.split(",") if x] or [k for k in (stack.get("toolchain") or {})]
+    scope = practices.Scope(layers=set(layers), languages={str(t.get("language")) for t in
+                                                            (stack.get("toolchain") or {}).values()},
+                            options=set(args.option), stack=stack["id"])
+
+    async def run(cmd: str) -> tuple[int, str]:
+        proc = await asyncio.create_subprocess_shell(  # nosec B604 - commands come from the practice packs
+            cmd, cwd=folder, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(proc.communicate(), 900)
+        return proc.returncode or 0, out.decode(errors="replace")
+
+    report = asyncio.run(practices.evaluate(folder, scope, run=run if args.run else None))
+    print(practices.report_markdown(report))
+    return 1 if report["required_failed"] else 0
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     """The security gate's toolchain on any folder, with the tools installed on this machine (or in the sandbox)."""
     import asyncio
@@ -306,6 +355,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--pack", default="default-secure", help="guardrail pack whose toolchain and thresholds to use")
     p.add_argument("--only", action="append", help="run only these tools (repeatable), e.g. --only osv-scanner")
     p.set_defaults(func=cmd_scan)
+
+    p = sub.add_parser("stack", help="validate stack packs, print the support matrix, or draft a new stack")
+    p.add_argument("action", choices=["validate", "matrix", "draft"])
+    p.add_argument("--id", default="custom", help="id for a drafted stack")
+    p.add_argument("--describe", default="", help="describe the stack, e.g. 'Go chi API with a React SPA'")
+    p.add_argument("--repo", help="draft from an existing repository folder")
+    p.add_argument("--out", help="write the draft YAML here")
+    p.set_defaults(func=cmd_stack)
+
+    p = sub.add_parser("practices", help="check a folder against the practice packs")
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("--stack", default="standard")
+    p.add_argument("--layers", default="", help="comma-separated layers (default: the stack's code layers)")
+    p.add_argument("--option", action="append", default=[], help="practice option, e.g. public (repeatable)")
+    p.add_argument("--run", action="store_true", help="also run command checks on this machine")
+    p.set_defaults(func=cmd_practices)
 
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):

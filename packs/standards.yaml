@@ -36,6 +36,67 @@ standards:
     name: PCI DSS (products that touch card data)
     current: "4.0.1"
     source: https://www.pcisecuritystandards.org/
+  - id: wcag
+    name: Web Content Accessibility Guidelines
+    current: "2.2"
+    level: AA
+    source: https://www.w3.org/TR/WCAG22/
+  - id: owasp-masvs
+    name: OWASP Mobile Application Security Verification Standard
+    current: "2.1.0"
+    source: https://mas.owasp.org/MASVS/
+  - id: rfc9457
+    name: Problem Details for HTTP APIs (RFC 9457, replaces RFC 7807)
+    current: "RFC 9457"
+    source: https://www.rfc-editor.org/rfc/rfc9457
+  - id: openapi
+    name: OpenAPI Specification
+    current: "3.1"
+    source: https://spec.openapis.org/oas/latest.html
+  - id: asyncapi
+    name: AsyncAPI Specification
+    current: "3.0"
+    source: https://www.asyncapi.com/docs/reference/specification/latest
+  - id: core-web-vitals
+    name: Core Web Vitals (LCP, INP, CLS)
+    current: "2024 (INP replaced FID)"
+    source: https://web.dev/articles/vitals
+  - id: aws-well-architected
+    name: AWS Well-Architected Framework (6 pillars)
+    current: "2024"
+    source: https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html
+  - id: azure-well-architected
+    name: Azure Well-Architected Framework (5 pillars)
+    current: "2024"
+    source: https://learn.microsoft.com/azure/well-architected/
+  - id: gcp-well-architected
+    name: Google Cloud Well-Architected Framework
+    current: "2024"
+    source: https://cloud.google.com/architecture/framework
+  - id: apple-hig
+    name: Apple Human Interface Guidelines
+    current: "living document"
+    source: https://developer.apple.com/design/human-interface-guidelines
+  - id: material-3
+    name: Material Design 3
+    current: "M3"
+    source: https://m3.material.io/
+  - id: opentelemetry
+    name: OpenTelemetry semantic conventions
+    current: "1.x (stable HTTP + database conventions)"
+    source: https://opentelemetry.io/docs/specs/semconv/
+  - id: openfeature
+    name: OpenFeature (feature-flag API)
+    current: "0.8"
+    source: https://openfeature.dev/specification/
+  - id: conventional-commits
+    name: Conventional Commits
+    current: "1.0.0"
+    source: https://www.conventionalcommits.org/en/v1.0.0/
+  - id: semver
+    name: Semantic Versioning
+    current: "2.0.0"
+    source: https://semver.org/
 # Tools pinned in apps/sandbox/Dockerfile. The weekly workflow looks up the latest release of each repository.
 tools:
   - { id: semgrep, pinned_in: pip, repo: semgrep/semgrep }
@@ -50,3 +111,28 @@ tools:
   - { id: k6, arg: K6_VERSION, repo: grafana/k6 }
   - { id: docker-cli, arg: DOCKER_VERSION, repo: moby/moby, note: "release image + API image; keep the sandbox engine (docker:<major>-dind) on the same major" }
   - { id: zap, image: ghcr.io/zaproxy/zaproxy:stable, repo: zaproxy/zaproxy }
+
+# End-of-life data for runtimes, frameworks and databases, from https://endoflife.date/api/<product>.json.
+# The end-of-life gate blocks a product that uses a cycle past its `eol` date (or a cycle older than every listed
+# one). `false` means still supported. The weekly framework-health workflow refreshes every entry from the API and
+# opens a proposal when a date changes or a new cycle appears.
+runtimes_checked: 2026-11-30
+runtimes_source: endoflife.date
+runtimes:
+  python:          { cycles: { "3.8": 2024-10-07, "3.9": 2025-10-31, "3.10": 2026-10-01, "3.11": 2027-10-31, "3.12": 2028-10-31, "3.13": 2029-10-31, "3.14": 2030-10-31, "3.15": 2031-10-31 } }
+  nodejs:          { cycles: { "16": 2023-09-11, "17": 2022-06-01, "18": 2025-04-30, "19": 2023-06-01, "20": 2026-04-30, "21": 2024-06-01, "22": 2027-04-30, "23": 2025-06-01, "24": 2028-04-30, "25": 2026-06-01, "26": 2029-04-30 }, even_only: true }
+  dotnet:          { cycles: { "6.0": 2024-11-12, "7.0": 2024-05-14, "8.0": 2026-11-10, "9.0": 2026-11-10, "10.0": 2028-11-14, "11.0": 2028-11-14 }, lts: ["8.0", "10.0"] }
+  eclipse-temurin: { cycles: { "8": 2032-12-31, "11": 2032-01-31, "17": 2029-01-31, "21": 2031-09-30, "22": 2024-09-17, "23": 2025-03-18, "24": 2025-09-22, "25": 2033-09-30, "26": 2026-09-22, "27": 2027-03-23 }, lts: ["8", "11", "17", "21", "25"] }
+  go:              { cycles: { "1.22": 2025-02-11, "1.23": 2025-08-12, "1.24": 2026-02-10, "1.25": 2026-08-19, "1.26": false, "1.27": false } }
+  php:             { cycles: { "8.0": 2023-11-26, "8.1": 2025-12-31, "8.2": 2026-12-31, "8.3": 2027-12-31, "8.4": 2028-12-31, "8.5": 2029-12-31, "8.6": 2030-12-31 } }
+  ruby:            { cycles: { "3.0": 2024-04-23, "3.1": 2025-03-26, "3.2": 2026-03-31, "3.3": 2027-03-31, "3.4": 2028-03-31, "4.0": 2029-03-31 } }
+  postgresql:      { cycles: { "12": 2024-11-21, "13": 2025-11-13, "14": 2026-11-12, "15": 2027-11-11, "16": 2028-11-09, "17": 2029-11-08, "18": 2030-11-14, "19": 2031-11-19 } }
+  spring-boot:     { cycles: { "3.2": 2024-12-31, "3.3": 2025-06-30, "3.4": 2025-12-31, "3.5": 2026-06-30, "4.0": 2026-12-31, "4.1": 2027-07-31, "4.2": 2027-12-31 }, note: "open-source support" }
+  angular:         { cycles: { "16": 2024-11-08, "17": 2025-05-15, "18": 2025-11-21, "19": 2026-05-19, "20": 2026-11-28, "21": 2027-06-30, "22": 2028-06-30 } }
+  django:          { cycles: { "4.2": 2026-04-07, "5.0": 2025-04-02, "5.1": 2025-12-03, "5.2": 2028-04-30, "6.0": 2027-04-30, "6.1": 2027-12-31 } }
+  laravel:         { cycles: { "10": 2025-02-04, "11": 2026-03-12, "12": 2027-02-24, "13": 2028-03-17 } }
+  rails:           { cycles: { "7.0": 2025-04-01, "7.1": 2025-10-01, "7.2": 2026-08-09, "8.0": 2026-11-07, "8.1": 2027-10-10 } }
+  kotlin:          { policy: latest-stable }
+  swift:           { policy: latest-xcode }
+  flutter:         { policy: latest-stable }
+  rust:            { policy: latest-stable-with-msrv }

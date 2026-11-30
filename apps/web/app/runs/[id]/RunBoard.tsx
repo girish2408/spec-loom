@@ -74,6 +74,16 @@ export default function RunBoard() {
     load();
   }, [load]);
 
+  const practicesDone = detail?.nodes.find((n) => n.key === "g.practices")?.status;
+  const productPath = detail?.project.workspace_path;
+  const [conformance, setConformance] = useState<{ score: number | null; counts: Record<string, number>;
+    by_pack: Record<string, number | null> } | null>(null);
+  useEffect(() => {
+    if (!productPath || (practicesDone !== "passed" && practicesDone !== "failed")) return;
+    api<{ score: number | null; counts: Record<string, number>; by_pack: Record<string, number | null> }>(
+      `/products/practices?product=${encodeURIComponent(productPath)}`).then(setConformance).catch(() => undefined);
+  }, [productPath, practicesDone]);
+
   const deployed = detail?.nodes.some((n) => n.key.includes(".deploy") && n.status === "passed");
   useEffect(() => {
     if (deployed) api<Deployment>(`/runs/${id}/deployment`).then(setDeployment).catch(() => undefined);
@@ -197,6 +207,14 @@ export default function RunBoard() {
             )}
             <br />
             Product folder: <code>{project.workspace_path}</code>
+            {conformance && (
+              <>
+                <br />
+                Best-practice conformance: <b>{conformance.score ?? "n/a"} / 100</b> ({conformance.counts.passed} passed,{" "}
+                {conformance.counts.failed} failed) · see <code>docs/quality/practices.md</code> and{" "}
+                <Link href="/practices">what is checked</Link>
+              </>
+            )}
           </p>
         </div>
         <div className="row">
