@@ -1,0 +1,15 @@
+# Accepted misconfigurations, each limited to one file and explained. Reviewed with every chart change.
+misconfigurations:
+  - id: KSV-0017
+    paths: [deploy/helm/spec-loom/templates/sandbox-engine.yaml]
+    statement: >-
+      The sandbox engine is Docker-in-Docker and needs privileged mode to run per-task containers. It runs on its
+      own nodes (sandboxEngine.nodeSelector / tolerations), with no service-account token and TLS-only access from
+      the worker. Set sandboxEngine.runtimeClassName (for example sysbox or kata) and sandboxEngine.privileged=false
+      where the cluster offers a runtime that does not need it.
+  - id: KSV-0014
+    paths: [deploy/helm/spec-loom/templates/sandbox-engine.yaml]
+    statement: dockerd writes its TLS certificates, sockets and state at start-up; the root filesystem must be writable.
+  - id: KSV-0118
+    paths: [deploy/helm/spec-loom/templates/sandbox-engine.yaml]
+    statement: dockerd runs as root inside the privileged sandbox node (see KSV-0017).

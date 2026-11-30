@@ -99,8 +99,9 @@ jobs:
           for i in $(seq 1 30); do curl -fsS localhost:8123/health && break; sleep 2; done
           SETUP=$(grep BOOTSTRAP $HOME/.specloom/config.env | cut -d= -f2)
           # the setup token is single-use: exchange it for a personal admin token, as the sign-in page does
-          TOKEN=$(curl -fsS -X POST -H "Authorization: Bearer $SETUP" -H 'Content-Type: application/json' -d '{"subject":"ci"}' \
-            localhost:8123/api/auth/bootstrap | python -c "import json,sys; print(json.load(sys.stdin)['token'])")
+          curl -fsS -X POST -H "Authorization: Bearer $SETUP" -H 'Content-Type: application/json' -d '{"subject":"ci"}' \
+            -o /tmp/admin.json localhost:8123/api/auth/bootstrap
+          TOKEN=$(python -c "import json; print(json.load(open('/tmp/admin.json'))['token'])")
           test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $SETUP" localhost:8123/api/projects)" = 401
           curl -fsS localhost:8123/ | grep -q "<html"
           RID=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \

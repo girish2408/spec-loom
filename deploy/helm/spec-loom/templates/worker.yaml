@@ -25,6 +25,7 @@ spec:
             - { name: DOCKER_TLS_VERIFY, value: "1" }
             - { name: DOCKER_CERT_PATH, value: /certs/client }
             - { name: SPECLOOM_WORKSPACE, value: /workspace }
+            - { name: SPECLOOM_SECRETS_BACKEND, value: {{ .Values.secretsBackend | quote }} }
             - { name: SPECLOOM_SANDBOX_IMAGE, value: "{{ .Values.sandboxImage }}:{{ .Values.image.tag | default .Chart.AppVersion }}" }
           envFrom:
             - configMapRef: { name: {{ include "specloom.name" . }}-config }

@@ -18,9 +18,11 @@ config:
   SPECLOOM_TENANCY: single
   SPECLOOM_SANDBOX: docker
   SPECLOOM_MAX_PARALLEL: "4"
-  SPECLOOM_SECRETS_BACKEND: sealed        # sealed | vault | azure-keyvault | aws-secretsmanager
   SPECLOOM_AUDIT_RETENTION_DAYS: "400"
   SPECLOOM_PROMPT_LOG_RETENTION_DAYS: "90"
+
+# Where model keys live: sealed | vault | azure-keyvault | aws-secretsmanager (set as an env var, not in the ConfigMap)
+secretsBackend: sealed
 
 api:
   replicas: 2

@@ -16,6 +16,10 @@ spec:
             - name: pg-dump
               image: {{ .Values.backup.image }}
               envFrom: [{ secretRef: { name: {{ .Values.existingSecret }} } }]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
               command: ["/bin/sh", "-c"]
               args:
                 - |

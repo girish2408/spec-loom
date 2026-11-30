@@ -24,6 +24,7 @@ spec:
           ports: [{ name: http, containerPort: 8000 }]
           env:
             - { name: SPECLOOM_WORKSPACE, value: /workspace }
+            - { name: SPECLOOM_SECRETS_BACKEND, value: {{ .Values.secretsBackend | quote }} }
           envFrom:
             - configMapRef: { name: {{ include "specloom.name" . }}-config }
             - secretRef: { name: {{ .Values.existingSecret }} }   # never the worker Secret: the API cannot decrypt keys
