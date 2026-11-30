@@ -205,3 +205,12 @@ def test_stack_draft_endpoint_confines_source_folder(isolated_env, tmp_path, mon
             assert client.post("/stacks/draft", json={"source_path": bad}).status_code == 422
         assert client.post("/stacks/draft", json={"source_path": "missing"}).status_code == 404
         assert client.post("/stacks/draft", json={}).status_code == 422
+
+
+def test_certified_check_needs_the_repo_benchmarks_folder_only(tmp_path):
+    stack = {"id": "standard", "tier": "certified", "toolchain": {}}
+    full = dict(next(s for s in list_stacks() if s["id"] == "standard"))
+    assert stackspec.validate(full, tmp_path) == []  # installed package: no benchmarks/ folder
+    (tmp_path / "benchmarks" / "golden-projects").mkdir(parents=True)
+    assert any("golden project" in p for p in stackspec.validate({**full, "id": "nope"}, tmp_path))
+    assert stack["tier"] == "certified"
