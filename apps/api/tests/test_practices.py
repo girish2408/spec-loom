@@ -184,3 +184,24 @@ def test_refresh_eol_reports_and_rewrites(tmp_path, monkeypatch, capsys):
     assert str(data["runtimes"]["python"]["cycles"]["3.16"]) == "2032-10-31"
     assert data["runtimes"]["go"]["cycles"]["1"] is False
     assert "3.12" in data["runtimes"]["python"]["cycles"]
+
+
+def test_stack_draft_endpoint_confines_source_folder(isolated_env, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from specloom import config
+    from specloom.main import app
+
+    sources = tmp_path / "sources"
+    (sources / "shop" / "api").mkdir(parents=True)
+    (sources / "shop" / "api" / "go.mod").write_text("module x\n\ngo 1.27\n")
+    monkeypatch.setenv("SPECLOOM_SOURCES_ROOT", str(sources))
+    config.get_settings.cache_clear() if hasattr(config.get_settings, "cache_clear") else None
+    with TestClient(app) as client:
+        ok = client.post("/stacks/draft", json={"id": "shop", "source_path": "shop"})
+        assert ok.status_code == 200, ok.text
+        assert "go" in ok.json()["languages"]
+        for bad in ("../etc", "shop/../..", "/etc"):
+            assert client.post("/stacks/draft", json={"source_path": bad}).status_code == 422
+        assert client.post("/stacks/draft", json={"source_path": "missing"}).status_code == 404
+        assert client.post("/stacks/draft", json={}).status_code == 422

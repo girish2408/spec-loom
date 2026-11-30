@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -395,7 +396,7 @@ def product_practices(product: str, who: Principal = Depends(viewer)) -> dict:
 class StackDraftBody(BaseModel):
     id: str = Field(default="custom", pattern=r"^[a-z0-9][a-z0-9-]{1,40}$")
     description: str = Field(default="", max_length=4000)
-    source_path: str | None = Field(default=None, max_length=200)  # folder under the sources root
+    source_path: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 @app.post("/stacks/draft")
@@ -408,10 +409,14 @@ def stack_draft(body: StackDraftBody, who: Principal = Depends(admin)) -> dict:
         sources = get_settings().sources_root
         if sources is None:
             raise HTTPException(422, "No sources folder is configured (SPECLOOM_SOURCES_ROOT)")
-        root = Path(sources).resolve()
-        repo = (root / body.source_path).resolve()
-        if not repo.is_relative_to(root) or not repo.is_dir():
+        root = os.path.realpath(str(sources))
+        name = body.source_path
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or ".." in name:
+            raise HTTPException(422, "source_path must be one folder name under the sources root")
+        full = os.path.realpath(os.path.join(root, name))
+        if not full.startswith(root + os.sep) or not os.path.isdir(full):
             raise HTTPException(404, "Source folder not found")
+        repo = Path(full)
     if not body.description.strip() and repo is None:
         raise HTTPException(422, "Describe the stack or point at a source folder")
     audit.record(who.subject, "stack.draft", body.id)
