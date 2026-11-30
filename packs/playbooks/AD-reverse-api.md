@@ -7,6 +7,8 @@ done_when:
   - Every existing route appears in openapi.yaml with its real request and response shapes.
   - 'Routes without authentication are marked `security: []` and listed as a finding in the description.'
   - The contract is valid OpenAPI 3.1 and includes a `/health` operation (added if the app had none).
+exit_verification:
+  - "test -s docs/spec/contracts/openapi.yaml"
 ---
 
 ## Purpose

@@ -121,6 +121,13 @@ def library(org: dict[str, Any] | None = None) -> Library:
                    guides=parts["review-guides"])
 
 
+def fingerprint(doc: Doc) -> str:
+    """Version of a playbook as used by a task: sha256 of its file (reproducibility, docs/specs/trust.md)."""
+    import hashlib
+
+    return hashlib.sha256((repr(sorted(doc.meta.items())) + doc.body).encode()).hexdigest()[:16]
+
+
 def fill(text: str, values: dict[str, str]) -> str:
     """Replace {{name}} placeholders with known values; unknown placeholders stay visible."""
     return _VAR.sub(lambda m: str(values.get(m.group(1), m.group(0))), text)
@@ -144,6 +151,7 @@ class Rendered:
     done_when: list[str]
     reads: list[str]
     templates: list[str]
+    exit_verification: list[str] = field(default_factory=list)
 
 
 def render(lib: Library, playbook: Doc, context: str, values: dict[str, str], fallback_role: str) -> Rendered:
@@ -177,8 +185,12 @@ def render(lib: Library, playbook: Doc, context: str, values: dict[str, str], fa
         parts.append("## Required headings (your own loop checks these, each with real content)\n" + "\n".join(lines))
     if done:
         parts.append("## Definition of done\n" + "\n".join(f"- [ ] {d}" for d in done))
+    checks = [str(c) for c in meta.get("exit_verification", [])]
+    if checks:
+        parts.append("## Exit verification (SpecLoom runs these after you finish; the task fails if one fails)\n"
+                     + "\n".join(f"- `{c}`" for c in checks))
     return Rendered(instructions="\n\n".join(parts), role=role_id, sections=sections, done_when=done, reads=reads,
-                    templates=list(templates))
+                    templates=list(templates), exit_verification=checks)
 
 
 def guide_params(lib: Library, node_key: str) -> dict[str, Any] | None:

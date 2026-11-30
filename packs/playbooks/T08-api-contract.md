@@ -9,6 +9,9 @@ done_when:
   - 'Every operation has an operationId, a security requirement (or explicit `security: []`), request and response schemas, and 4xx error responses.'
   - One shared Error schema; pagination, filtering and sorting follow a single convention.
   - A `/health` operation exists (the live-health gate calls it).
+exit_verification:
+  - "test -s docs/spec/contracts/openapi.yaml"
+  - "grep -qE '^openapi: *[\"'\\'']?3\\.' docs/spec/contracts/openapi.yaml"
 ---
 
 ## Purpose

@@ -48,6 +48,8 @@ class Run(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     kind: Mapped[str | None] = mapped_column(String(16), nullable=True)  # delivery | ops
     work_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)  # branch tasks merge into
+    base_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)  # product HEAD when the run began
+    framework_version: Mapped[str | None] = mapped_column(String(40), nullable=True)  # SpecLoom + packs version
     cost_estimated: Mapped[bool | None] = mapped_column(nullable=True, default=False)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

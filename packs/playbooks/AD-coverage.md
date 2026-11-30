@@ -9,6 +9,9 @@ done_when:
   - Every existing test suite is listed with its tool, location and how to run it.
   - Coverage is measured where possible, otherwise estimated per component with the method stated.
   - The most important untested user flows are named; the characterization task will cover them.
+exit_verification:
+  - "test -s docs/spec/assessment/tests.md"
+  - "grep -q '^## Existing tests' docs/spec/assessment/tests.md"
 ---
 
 ## Purpose

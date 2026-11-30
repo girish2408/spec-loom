@@ -13,6 +13,9 @@ done_when:
   - A monthly cost estimate per environment with the assumptions behind it.
   - A compliance table maps every guardrail rule to how this plan satisfies it (or why it does not apply).
   - If provisioning mode is request-file, the plan is written so the infra team can provision from it alone.
+exit_verification:
+  - "test -s 'docs/spec/infra-plan.md'"
+  - "grep -q '^## Resources' 'docs/spec/infra-plan.md'"
 ---
 
 ## Purpose

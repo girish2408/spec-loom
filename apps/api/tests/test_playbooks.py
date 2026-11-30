@@ -126,3 +126,11 @@ def test_playbooks_endpoint_lists_the_library(isolated_env):
     assert {"playbooks", "templates", "roles", "review_guides"} <= set(data)
     ids = {p["id"] for p in data["playbooks"]}
     assert {"T01", "T05", "T19", "build", "CR-delta", "AD-gap-plan", "OP-rollback"} <= ids
+
+
+def test_every_playbook_has_exit_verification():
+    from specloom import playbooks
+
+    lib = playbooks.library()
+    missing = [pid for pid, doc in lib.playbooks.items() if not doc.meta.get("exit_verification")]
+    assert not missing, f"playbooks without exit_verification: {missing}"

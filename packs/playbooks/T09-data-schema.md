@@ -9,6 +9,9 @@ done_when:
   - Constraints (NOT NULL, UNIQUE, CHECK, enums) enforce the business rules from prd.md, not only the API.
   - Personal or restricted data columns are commented with their classification from the threat model.
   - A comment block at the top explains the migration approach and seed data.
+exit_verification:
+  - "test -s docs/spec/contracts/schema.sql"
+  - "grep -qi 'create table' docs/spec/contracts/schema.sql"
 ---
 
 ## Purpose

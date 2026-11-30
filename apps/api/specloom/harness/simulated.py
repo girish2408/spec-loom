@@ -81,13 +81,17 @@ def _content(path: str, task: TaskEnvelope) -> str:
               "harness replaces it with content derived from the intake, the guidelines and the earlier specs, "
               "covering scope, decisions, risks and open questions for this product.")
     section_text = "".join(f"\n{h}\n{filler}\n" for h in headings if not h.lower().startswith("## user stories")
-                           and not h.lower().startswith("## features"))
+                           and not h.lower().startswith("## features") and not h.lower().startswith("## story map"))
     if path.endswith("prd.md"):
         feats = "\n".join(f"### F{i:02d}: {f}\n{filler}\n" for i, f in enumerate(features, start=1))
         stories = "\n".join(
             f"### US-{i:02d} (F{i:02d}) As a user I can {f.lower()}\nAcceptance criteria: Given a signed-in user, "
             f"when they {f.lower()}, then the result is saved and confirmed.\n" for i, f in enumerate(features, start=1))
-        section_text = f"\n## Features\n{feats}\n## User stories\n{stories}" + section_text
+        rows = "\n".join(f"| US-{i:02d} | F{i:02d} | {'—' if i == 1 else f'US-{i - 1:02d}'} | Record{i} |"
+                         for i in range(1, len(features) + 1))
+        story_map = f"| Story | Feature | Depends on | Data model |\n|---|---|---|---|\n{rows}\n"
+        section_text = (f"\n## Features\n{feats}\n## User stories\n{stories}\n## Story map\n{story_map}"
+                        + section_text)
     if path.startswith("tests/e2e/"):
         section_text += "\nCovers: " + ", ".join(f"US-{i:02d}" for i in range(1, len(features) + 1)) + "\n"
     if "/reviews/" in path:

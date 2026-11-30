@@ -6,12 +6,16 @@ reads: [docs/spec/intake.md, docs/spec/brd.md, docs/spec/nfr.md, docs/spec/assum
 templates:
   docs/spec/prd.md: prd.md
 required_sections:
-  docs/spec/prd.md: ["## Features", "## User stories", "## Out of scope"]
+  docs/spec/prd.md: ["## Features", "## User stories", "## Story map", "## Out of scope"]
 done_when:
   - 'Every feature has an id and heading `### F01: <name>`, a description and a priority (Must / Should / Could).'
   - Every feature is referenced by at least one story heading `### US-01 (F01) As a <role> I can …`.
   - Every story has `Acceptance criteria:` in Given / When / Then form, including at least one failure case.
   - Story ids are unique and never reused; they will be quoted by tests (T16) and traceability (T19).
+  - The Story map table has one row per story with its feature, the stories it depends on (or —) and the data objects it reads or writes; SpecLoom builds one task per story from it, so a missing row means a story is not built.
+exit_verification:
+  - "test -s docs/spec/prd.md"
+  - "grep -q '^## Features' docs/spec/prd.md"
 ---
 
 ## Purpose

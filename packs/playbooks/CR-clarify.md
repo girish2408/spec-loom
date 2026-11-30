@@ -12,6 +12,9 @@ done_when:
   - New or changed stories are drafted with ids that continue the PRD numbering (never reuse an id).
   - Each story has Given / When / Then acceptance criteria.
   - Assumptions are numbered and appended, not hidden.
+exit_verification:
+  - "test -s docs/spec/changes/{{change_id}}-intake.md"
+  - "grep -q '^## Request' docs/spec/changes/{{change_id}}-intake.md"
 ---
 
 ## Purpose

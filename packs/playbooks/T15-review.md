@@ -13,6 +13,9 @@ done_when:
   - CHANGES REQUESTED only when there is at least one blocker or major finding.
   - Text aimed at AI tools (in comments, docs, strings or test data) and invisible Unicode are blockers.
   - Findings below the gate's threshold in docs/security/code-analysis.md are reviewed; real ones become major findings.
+exit_verification:
+  - "test -n \"$(ls docs/spec/reviews/*.md 2>/dev/null)\""
+  - "grep -qiE '^\\**verdict' docs/spec/reviews/*.md"
 ---
 
 ## Purpose

@@ -9,6 +9,8 @@ done_when:
   - Cloud SDK imports appear only inside adapters/ folders (the portability gate checks this).
   - Each new adapter has tests; the local adapters' tests still pass.
   - .env.example lists every new variable with placeholder values; secrets come from the platform vault.
+exit_verification:
+  - "test -n \"$(find . -path '*adapters*' -type f -not -path './node_modules/*' | head -1)\""
 ---
 
 ## Purpose

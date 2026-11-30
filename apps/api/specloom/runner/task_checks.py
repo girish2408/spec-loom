@@ -133,4 +133,19 @@ async def verify_task(
     code_lane = lane in stack.get("lanes", {}) and lane not in ("docs", "infra")
     if not problems and code_lane and not simulated:
         problems += await check_lane_commands(product_dir, stack, lane)
+    if not problems and not simulated:
+        problems += await exit_verification(product_dir, params.get("exit_verification") or [])
+    return problems
+
+
+async def exit_verification(product_dir: Path, commands: list[str]) -> list[str]:
+    """The playbook's own proof that the task is done (every playbook has at least one)."""
+    problems: list[str] = []
+    for cmd in commands:
+        if "<" in cmd and ">" in cmd and "<<" not in cmd:  # an unfilled placeholder: nothing to run
+            continue
+        code, out = await _sh(cmd, product_dir)
+        if code != 0:
+            tail = "\n".join(out.splitlines()[-20:])
+            problems.append(f"Exit verification failed: `{cmd}` (exit {code})\n{tail}")
     return problems

@@ -12,6 +12,9 @@ done_when:
   - guardrails.yaml has exactly the lists allowed_regions, allowed_services, forbidden_services, required_tags, security_controls.
   - Every item in guardrails.yaml can be traced to a rule in guardrails.md.
   - Rules that are unclear or contradict each other are listed in assumptions.md with the reading you chose.
+exit_verification:
+  - "test -s docs/spec/guardrails.md"
+  - "grep -q '^## Infrastructure' docs/spec/guardrails.md"
 ---
 
 ## Purpose

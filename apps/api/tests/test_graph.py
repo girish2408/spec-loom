@@ -23,7 +23,7 @@ def _compile(intake: Intake):
 def test_new_door_has_waves_lanes_and_parallel_build():
     nodes = _compile(_intake())
     keys = {n.key for n in nodes}
-    assert {"t01.clarify", "t03.stories", "g.analyze", "a.analyze", "g.freeze", "t15.review", "g.review",
+    assert {"t01.clarify", "t03.stories", "g.analyze", "a.analyze", "g.freeze", "t15.review.security", "g.review",
             "g.trace", "g.tests", "a.release", "t17.deploy.local", "t18.perf", "g.done"} <= keys
     builds = [n for n in nodes if n.key.startswith(("t12", "t13", "t14"))]
     # 4 features -> 2 chunks of <=3, across backend, web, mobile lanes
@@ -50,7 +50,7 @@ def test_change_bug_auto_merges_without_human():
     nodes = {n.key: n for n in _compile(intake)}
     assert "w0.reproduce" in nodes
     assert "a.merge" not in nodes
-    assert nodes["g.merge"].depends_on == ["g.tests", "g.security"]
+    assert nodes["g.merge"].depends_on == ["g.tests", "g.security", "g.test_integrity", "g.regression"]
 
 
 def test_change_feature_requires_approval():

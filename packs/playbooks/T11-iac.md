@@ -15,6 +15,9 @@ done_when:
   - CI runs lint, unit tests and the build for every lane on each pull request.
   - .github/workflows/security.yml runs the same code analysis as SpecLoom's gate (SAST, SCA, secrets, IaC, SBOM) on every pull request and weekly, and .github/dependabot.yml keeps dependencies, base images and actions updated.
   - Nothing is applied in this task.
+exit_verification:
+  - "test -s .github/workflows/ci.yml"
+  - "test -s .github/workflows/security.yml"
 ---
 
 ## Purpose

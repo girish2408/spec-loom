@@ -12,6 +12,9 @@ done_when:
   - The folder structure is mapped to components (UI, API, jobs, data).
   - Dependencies with known vulnerabilities or no maintenance are flagged.
   - Hard-coded secrets, URLs and credentials found in the source are listed (file and line, never the value).
+exit_verification:
+  - "test -s docs/spec/assessment/stack.md"
+  - "grep -q '^## Languages and frameworks' docs/spec/assessment/stack.md"
 ---
 
 ## Purpose

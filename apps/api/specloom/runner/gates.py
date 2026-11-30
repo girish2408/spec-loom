@@ -63,6 +63,12 @@ async def _spec_consistency(ctx: GateContext, emit: Emit) -> GateResult:
         uncovered = [f for f in features if f.lower()[:24] not in text]
         if uncovered:
             return GateResult(False, f"PRD does not cover: {', '.join(uncovered)}")
+    challenge = ctx.product_dir / SPEC / "adr-challenge.md"
+    if challenge.exists():
+        broken = re.findall(r"holds:\s*\**\s*no\b[^\n]*", challenge.read_text("utf-8", errors="replace"), re.I)
+        if broken:
+            return GateResult(False, "The adversarial review found decisions that do not hold — revise the ADRs or "
+                                     "answer each challenge in the ADR:\n" + "\n".join(f"- {b}" for b in broken[:10]))
     await emit("info", "All required spec files present and consistent")
     return GateResult(True, "Spec consistent")
 
@@ -695,6 +701,74 @@ async def _sh(cmd: str, cwd: Path, timeout: int = 1800, env_names: list[str] | N
                                    docker=docker_access() if docker else None, tenant=tenant)
 
 
+async def _goal_coverage(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import goal_coverage
+
+    ok, summary = await asyncio.to_thread(goal_coverage, ctx.product_dir, ctx.run_id)
+    await emit("info" if ok else "error", summary)
+    return GateResult(ok, summary)
+
+
+async def _test_integrity(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import run_base, test_integrity
+
+    base = await asyncio.to_thread(run_base, ctx.run_id)
+    if not base:
+        return GateResult(True, "No starting commit recorded for this run: nothing to compare against")
+    ok, problems = await asyncio.to_thread(test_integrity, ctx.product_dir, base, ctx.branch or "HEAD",
+                                           ctx.params.get("allowed_deletions", []))
+    for p in problems[:20]:
+        await emit("error", p)
+    if ok:
+        return GateResult(True, f"Tests intact since {base[:10]}: none deleted or skipped, coverage not lower")
+    return GateResult(False, "Tests were weakened instead of the code being fixed:\n" +
+                      "\n".join(f"- {p}" for p in problems[:30]) +
+                      "\nRestore the tests and fix the code. A deliberate removal needs a CR.")
+
+
+async def _anti_regression(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import REGRESSION_FILE, load_checklist
+
+    checks, errors = await asyncio.to_thread(load_checklist, ctx.product_dir)
+    if errors:
+        return GateResult(False, f"{REGRESSION_FILE}: " + "; ".join(errors))
+    if not checks:
+        return GateResult(True, f"No entries in {REGRESSION_FILE} yet")
+    if ctx.simulated:
+        return GateResult(True, f"{len(checks)} regression check(s) listed (not executed in a simulated run)")
+    failed = []
+    for item in checks:
+        await emit("info", f"$ {item['id']}: {item['run']}")
+        code, out = await _sh(str(item["run"]), ctx.product_dir, timeout=int(item.get("timeout", 600)),
+                              label=f"regression {item['id']}", tenant=ctx.tenant)
+        if code != 0:
+            failed.append(f"{item['id']} ({item['why']}): exit {code}\n{out[-600:]}")
+    if failed:
+        return GateResult(False, "Known problems came back:\n" + "\n".join(f"- {f}" for f in failed))
+    return GateResult(True, f"All {len(checks)} regression checks pass")
+
+
+async def _ledger_lint(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import ledger_lint
+
+    problems = await asyncio.to_thread(ledger_lint, ctx.product_dir)
+    if problems:
+        return GateResult(False, "Ledger problems:\n" + "\n".join(f"- {p}" for p in problems[:30]))
+    return GateResult(True, "Ledger is append-only, hash-chained and complete")
+
+
+async def _delta_spec(ctx: GateContext, emit: Emit) -> GateResult:
+    from .integrity import delta_spec
+
+    rel = str(ctx.params.get("delta", ""))
+    if ctx.simulated and not (ctx.product_dir / rel).exists():
+        return GateResult(True, "Simulated run: delta spec format not checked")
+    problems = await asyncio.to_thread(delta_spec, ctx.product_dir, rel)
+    if problems:
+        return GateResult(False, f"{rel}: " + "; ".join(problems))
+    return GateResult(True, f"{rel} lists ADDED / MODIFIED / REMOVED against the baseline")
+
+
 _GATES = {
     "spec_consistency": _spec_consistency,
     "contract_freeze": _contract_freeze,
@@ -718,4 +792,9 @@ _GATES = {
     "baseline_intact": _baseline_intact,
     "portability": _portability,
     "dast": _dast,
+    "goal_coverage": _goal_coverage,
+    "test_integrity": _test_integrity,
+    "anti_regression": _anti_regression,
+    "ledger_lint": _ledger_lint,
+    "delta_spec": _delta_spec,
 }

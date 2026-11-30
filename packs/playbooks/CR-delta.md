@@ -13,6 +13,9 @@ done_when:
   - Contract changes are backwards compatible, or the delta says why not and what clients must do.
   - Write "None." under a heading that has no changes, never leave it empty.
   - For a feature, prd.md (and nfr.md if affected) already contain the change, with existing story ids unchanged and new ids continuing the numbering.
+exit_verification:
+  - "test -s docs/spec/changes/{{change_id}}.md"
+  - "grep -q '^## ADDED' docs/spec/changes/{{change_id}}.md"
 ---
 
 ## Purpose

@@ -16,6 +16,13 @@ done_when:
   - Gaps are listed honestly (stories partly done, assumptions still unconfirmed, accepted residual risks).
   - Release notes are written for a business reader, with the live URLs of every environment.
   - The runbook lets an on-call engineer who never saw the project deploy, roll back and handle an incident.
+exit_verification:
+  - "test -s 'docs/spec/traceability.md'"
+  - "test -s 'docs/spec/release-notes.md'"
+  - "test -s 'docs/spec/runbook.md'"
+  - "grep -q '^## Traceability' 'docs/spec/traceability.md'"
+  - "grep -q '^## What's new' 'docs/spec/release-notes.md'"
+  - "grep -q '^## Environments' 'docs/spec/runbook.md'"
 ---
 
 ## Purpose

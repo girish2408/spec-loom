@@ -13,6 +13,9 @@ done_when:
   - Every user type is named, with what they need from the product.
   - Scope lists every feature from the intake; out of scope lists what we deliberately will not build in v1.
   - Every gap in the intake is answered by a numbered assumption (A-01, A-02, …) with a reason and an impact.
+exit_verification:
+  - "test -s docs/spec/intake.md"
+  - "grep -q '^## Goals' docs/spec/intake.md"
 ---
 
 ## Purpose

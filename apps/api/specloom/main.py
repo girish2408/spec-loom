@@ -336,6 +336,77 @@ def run_action(run_id: int, body: RunAction, who: Principal = Depends(run_reques
     return {"ok": True, "queued": True}
 
 
+class NodeAction(BaseModel):
+    action: Literal["start", "skip", "defer", "resolve", "confirm", "reopen"]
+    reason: str = Field(default="", max_length=2000)
+    force: bool = False
+    outcome: Literal["resolved", "failed", "deferred"] = "resolved"
+    confirm: list[str] = Field(default_factory=list, max_length=50)
+
+
+@app.post("/runs/{run_id}/nodes/{key}/actions")
+def node_action(run_id: int, key: str, body: NodeAction, who: Principal = Depends(run_requester)) -> dict:
+    """Control one task. Unmet dependencies are refused (409) unless forced; forcing writes a ledger Deviation."""
+    from . import control
+
+    if body.force and not who.has("architect"):
+        raise HTTPException(403, "Only an architect or admin can force past unmet dependencies")
+    try:
+        result = control.act(run_id, key, body.action, who.subject, body.reason, body.force, body.outcome,
+                             body.confirm)
+    except KeyError as exc:
+        raise HTTPException(404, "Task not found") from exc
+    except control.Refused as exc:
+        raise HTTPException(409, {"message": str(exc), "unmet": exc.unmet}) from exc
+    audit.record(who.subject, f"node.{body.action}", f"run:{run_id}/{key}",
+                 {"force": body.force, "reason": body.reason})
+    enqueue(run_id, "wake", who.subject)
+    return result
+
+
+class SliceRequest(BaseModel):
+    stories: list[str] = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+@app.post("/runs/{run_id}/slice")
+def slice_run(run_id: int, body: SliceRequest, who: Principal = Depends(run_requester)) -> dict:
+    """Release slicing: build only these stories in this release; the rest are deferred (ledger Deviation)."""
+    from . import control
+
+    try:
+        result = control.slice_release(run_id, body.stories, who.subject, body.reason)
+    except KeyError as exc:
+        raise HTTPException(404, "Run not found") from exc
+    except control.Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    audit.record(who.subject, "run.slice", f"run:{run_id}", {"stories": body.stories})
+    enqueue(run_id, "wake", who.subject)
+    return result
+
+
+@app.get("/runs/{run_id}/evidence")
+def run_evidence(run_id: int, who: Principal = Depends(run_viewer)) -> dict:
+    """Per task: commit, number of fingerprinted inputs/outputs, playbook version; and stale tasks."""
+    from . import evidence
+
+    detail = service.get_run_detail(run_id)
+    if detail is None:
+        raise HTTPException(404, "Run not found")
+    return evidence.report(run_id, Path(detail["project"]["workspace_path"]))
+
+
+@app.get("/runs/{run_id}/plan")
+def run_plan(run_id: int, who: Principal = Depends(run_viewer)) -> dict:
+    """Waves, critical path and slack per task (estimate_h)."""
+    from . import control
+
+    try:
+        return control.plan(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Run not found") from exc
+
+
 class OpsRequest(BaseModel):
     op: Literal["rollback", "destroy"]
     environment: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+$")

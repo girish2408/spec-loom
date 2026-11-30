@@ -11,6 +11,8 @@ done_when:
   - Mitigations from the threat model that belong to this lane are implemented and tested.
   - No secrets, no TODO stubs left in code paths a story uses.
   - New dependencies are maintained, pinned in the lockfile and free of known high/critical vulnerabilities (the security gate runs OSV-Scanner, Trivy, Semgrep, Bandit and gitleaks on your lane).
+exit_verification:
+  - "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- ."
 ---
 
 ## Purpose

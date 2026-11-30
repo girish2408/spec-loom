@@ -8,6 +8,9 @@ done_when:
   - Text and background colour pairs meet WCAG 2.1 AA contrast (4.5:1 body, 3:1 large text).
   - A `components` list names every reusable component from ux.md with its variants and states.
   - Token names are platform-neutral so web and mobile both consume the same file.
+exit_verification:
+  - "test -s docs/spec/contracts/design-tokens.json"
+  - "python3 -m json.tool docs/spec/contracts/design-tokens.json"
 ---
 
 ## Purpose

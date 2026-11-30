@@ -12,6 +12,9 @@ done_when:
   - Every gap has a severity, an owner lane and the migration step that closes it.
   - The plan is ordered so the app keeps working after each step, with the characterization tests as the check.
   - Data migration and cut-over are planned, including rollback.
+exit_verification:
+  - "test -s docs/spec/gap-plan.md"
+  - "grep -q '^## Current vs target' docs/spec/gap-plan.md"
 ---
 
 ## Purpose

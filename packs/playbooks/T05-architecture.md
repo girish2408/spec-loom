@@ -6,6 +6,7 @@ reads: [docs/spec/brd.md, docs/spec/nfr.md, docs/spec/prd.md, docs/spec/guardrai
 templates:
   docs/spec/architecture.md: architecture.md
   docs/spec/adr/0001-<decision>.md: adr.md
+  docs/spec/decisions/DS-01-<decision>.md: decision-sheet.md
 required_sections:
   docs/spec/architecture.md: ["## Context", "## Components", "## Data flow", "## Deployment", "## Quality attributes"]
 done_when:
@@ -14,6 +15,10 @@ done_when:
   - Every NFR number from nfr.md is answered in Quality attributes with the design choice that meets it.
   - At least one ADR per significant decision (style, data store, auth, hosting), each with options considered.
   - A Mermaid diagram shows components and data flow.
+  - Every ADR has a decision sheet in docs/spec/decisions/ with weighted criteria, scored options, a "Shortcuts rejected" table and grounding links to official vendor documentation (no blogs, no memory).
+exit_verification:
+  - "test -s docs/spec/architecture.md"
+  - "grep -q '^## Context' docs/spec/architecture.md"
 ---
 
 ## Purpose

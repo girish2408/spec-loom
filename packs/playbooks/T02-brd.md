@@ -14,6 +14,11 @@ done_when:
   - Constraints include budget, deadline (if given), platforms, the company stack and the guardrails.
   - Risks have a likelihood, an impact and a mitigation.
   - nfr.md gives a number for every quality attribute (p95 latency, uptime, RPO/RTO, max users) — no adjectives.
+exit_verification:
+  - "test -s docs/spec/brd.md"
+  - "test -s docs/spec/nfr.md"
+  - "grep -q '^## Problem' docs/spec/brd.md"
+  - "grep -q '^## Performance' docs/spec/nfr.md"
 ---
 
 ## Purpose
