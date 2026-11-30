@@ -3,6 +3,8 @@ artifacts with targeted re-runs, and the client sign-off pack."""
 
 from __future__ import annotations
 
+import os
+import re
 import statistics
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -136,10 +138,22 @@ def estimate(nodes: list[Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------- edit spec artifacts, re-run affected
 
 EDITABLE = ("docs/spec/",)
+SAFE_REL = re.compile(r"^docs/spec/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+
+
+def _spec_target(product: Path, rel: str) -> Path:
+    """The file to write, guaranteed to be inside <product>/docs/spec (no traversal, no symlink escape)."""
+    if not SAFE_REL.match(rel) or ".." in rel.split("/"):
+        raise PermissionError("Only files under docs/spec/ can be edited here")
+    root = os.path.realpath(os.path.join(str(product), "docs", "spec"))
+    full = os.path.realpath(os.path.join(root, rel[len("docs/spec/"):]))
+    if not full.startswith(root + os.sep):
+        raise PermissionError("Only files under docs/spec/ can be edited here")
+    return Path(full)
 
 
 def edit_artifact(run_id: int, rel: str, content: str, actor: str) -> dict[str, Any]:
-    if not rel.startswith(EDITABLE) or ".." in rel or rel.endswith("baseline.json"):
+    if not rel.startswith(EDITABLE) or ".." in rel or rel.endswith("baseline.json") or not SAFE_REL.match(rel):
         raise PermissionError("Only files under docs/spec/ can be edited here")
     with session_scope() as s:
         run = s.get(Run, run_id)
@@ -151,7 +165,8 @@ def edit_artifact(run_id: int, rel: str, content: str, actor: str) -> dict[str, 
     base = governance.read_baseline(product) or {}
     if rel in (base.get("files") or {}):
         raise PermissionError(f"{rel} is part of the frozen requirements baseline: raise a change request instead")
-    target = workspace.assert_isolated(product / rel)
+    workspace.assert_isolated(product)
+    target = _spec_target(product, rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
     workspace.git(product, "add", rel)

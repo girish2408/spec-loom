@@ -97,7 +97,11 @@ jobs:
           /tmp/v/bin/specloom init --no-sandbox
           (/tmp/v/bin/specloom start --no-browser --port 8123 > /tmp/sl.log 2>&1 &)
           for i in $(seq 1 30); do curl -fsS localhost:8123/health && break; sleep 2; done
-          TOKEN=$(grep BOOTSTRAP $HOME/.specloom/config.env | cut -d= -f2)
+          SETUP=$(grep BOOTSTRAP $HOME/.specloom/config.env | cut -d= -f2)
+          # the setup token is single-use: exchange it for a personal admin token, as the sign-in page does
+          TOKEN=$(curl -fsS -X POST -H "Authorization: Bearer $SETUP" -H 'Content-Type: application/json' -d '{"subject":"ci"}' \
+            localhost:8123/api/auth/bootstrap | python -c "import json,sys; print(json.load(sys.stdin)['token'])")
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $SETUP" localhost:8123/api/projects)" = 401
           curl -fsS localhost:8123/ | grep -q "<html"
           RID=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
             -d '{"door":"new","name":"Smoke Test","description":"A small product to prove the install works","platforms":["web"],"features":["Book slot"],"harness":"simulated","autonomy":"L3"}' \
@@ -126,7 +130,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
       - run: helm lint deploy/helm/spec-loom
       - run: helm template t deploy/helm/spec-loom --set postgres.cloudnativepg.enabled=true > rendered.yaml
       - run: docker run --rm -v "$PWD:/w" ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary -ignore-missing-schemas /w/rendered.yaml

@@ -137,3 +137,15 @@ def test_locale_rules_add_rtl_for_arabic():
     assert "dir=\"rtl\"" not in _locale_rules(["en"])
     rules = _locale_rules(["en", "ar"])
     assert "dir=\"rtl\"" in rules and "logical properties" in rules and "Intl" in rules
+
+
+def test_spec_edit_path_cannot_escape(tmp_path):
+    import pytest
+
+    (tmp_path / "docs" / "spec").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "docs" / "spec" / "link").symlink_to(tmp_path / "outside")
+    assert delivery._spec_target(tmp_path, "docs/spec/a/b.md") == (tmp_path / "docs/spec/a/b.md").resolve()
+    for bad in ("docs/spec/../x.md", "docs/spec//x", "docs/spec/link/x.md", "docs/spec/.hidden/../x", "/etc/passwd"):
+        with pytest.raises(PermissionError):
+            delivery._spec_target(tmp_path, bad)

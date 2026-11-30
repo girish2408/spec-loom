@@ -1,6 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: {{ include "specloom.name" . }}-api, labels: {{- include "specloom.labels" . | nindent 4 }} }
+metadata:
+  name: {{ include "specloom.name" . }}-api
+  labels: {{- include "specloom.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.api.replicas }}
   selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api } }
@@ -38,7 +40,9 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: {{ include "specloom.name" . }}-api, labels: {{- include "specloom.labels" . | nindent 4 }} }
+metadata:
+  name: {{ include "specloom.name" . }}-api
+  labels: {{- include "specloom.labels" . | nindent 4 }}
 spec:
   selector: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api }
   ports: [{ name: http, port: 80, targetPort: http }]

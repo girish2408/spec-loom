@@ -29,7 +29,7 @@ export async function startSso(cfg: OidcConfig, next: string): Promise<void> {
   const verifier = random(64);
   const state = random(24);
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-  sessionStorage.setItem(KEY, JSON.stringify({ verifier, state, next, cfg }));
+  sessionStorage.setItem(KEY, JSON.stringify({ verifier, state, next }));
   const params = new URLSearchParams({
     response_type: "code",
     client_id: cfg.client_id,
@@ -49,14 +49,17 @@ export async function finishSso(search: string): Promise<{ token: string; next: 
   const q = new URLSearchParams(search);
   if (q.get("error")) throw new Error(q.get("error_description") || q.get("error") || "Sign-in failed");
   if (!saved || q.get("state") !== saved.state) throw new Error("Sign-in expired or was tampered with. Try again.");
+  // endpoints come from the SpecLoom API (server configuration), never from anything stored in the browser
+  const cfg = await ssoConfig();
+  if (!cfg) throw new Error("Single sign-on is not configured on this server");
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code: q.get("code") || "",
     redirect_uri: `${window.location.origin}/signin/callback`,
-    client_id: saved.cfg.client_id,
+    client_id: cfg.client_id,
     code_verifier: saved.verifier,
   });
-  const resp = await fetch(saved.cfg.token_endpoint, {
+  const resp = await fetch(cfg.token_endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
@@ -64,5 +67,11 @@ export async function finishSso(search: string): Promise<{ token: string; next: 
   if (!resp.ok) throw new Error(`The identity provider refused the sign-in (${resp.status})`);
   const tokens = await resp.json();
   if (!tokens.id_token) throw new Error("The identity provider returned no ID token");
-  return { token: tokens.id_token as string, next: saved.next || "/" };
+  return { token: tokens.id_token as string, next: safeNext(saved.next) };
+}
+
+/** Only a path on this site: "/runs/4" yes; "//evil.example", "https://…", "/\\evil" no. */
+export function safeNext(next: unknown): string {
+  if (typeof next !== "string" || !/^\/(?![/\\])[A-Za-z0-9\-._~!$&'()*+,;=:@%/?#]*$/.test(next)) return "/";
+  return next;
 }

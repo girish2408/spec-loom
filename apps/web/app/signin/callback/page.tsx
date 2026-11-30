@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, Me, setToken } from "@/lib/api";
-import { finishSso } from "@/lib/sso";
+import { finishSso, safeNext } from "@/lib/sso";
 
 /** Single sign-on lands here: exchange the code (PKCE), keep the ID token for this tab, continue. */
 export default function SsoCallback() {
@@ -13,7 +13,8 @@ export default function SsoCallback() {
       .then(async ({ token, next }) => {
         setToken(token);
         await api<Me>("/auth/me");
-        window.location.replace(next.startsWith("/") ? next : "/");
+        const target = new URL(safeNext(next), window.location.origin);
+        window.location.replace(target.origin === window.location.origin ? target.pathname + target.search : "/");
       })
       .catch((e: Error) => {
         setToken(null);

@@ -32,10 +32,10 @@ def test_vault_and_key_vault_backends(monkeypatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
-        if "vault.acme" in str(request.url):
+        if request.url.host == "vault.acme":
             assert request.headers["X-Vault-Token"] == "root"
             return httpx.Response(200, json={"data": {"data": {"value": "sk-from-vault"}}})
-        if "login.microsoftonline.com" in str(request.url):
+        if request.url.host == "login.microsoftonline.com":
             return httpx.Response(200, json={"access_token": "aad", "expires_in": 3600})
         assert request.headers["Authorization"] == "Bearer aad"
         assert request.url.path == "/secrets/specloom-acme-anthropic-api-key"

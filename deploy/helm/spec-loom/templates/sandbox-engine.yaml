@@ -1,7 +1,9 @@
 {{- if .Values.sandboxEngine.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
-metadata: { name: {{ include "specloom.name" . }}-sandbox, labels: {{- include "specloom.labels" . | nindent 4 }} }
+metadata:
+  name: {{ include "specloom.name" . }}-sandbox
+  labels: {{- include "specloom.labels" . | nindent 4 }}
 spec:
   serviceName: {{ include "specloom.name" . }}-sandbox
   replicas: 1

@@ -1,6 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: {{ include "specloom.name" . }}-worker, labels: {{- include "specloom.labels" . | nindent 4 }} }
+metadata:
+  name: {{ include "specloom.name" . }}-worker
+  labels: {{- include "specloom.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.worker.replicas }}
   selector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: worker } }

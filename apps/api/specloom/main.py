@@ -816,7 +816,9 @@ async def slack_actions(request: Request) -> dict:
     try:
         result = approvals.decide(approval_id, "approved", None, who, via="slack")
     except approvals.Refusal as exc:
-        return {"replace_original": False, "text": f"Not approved: {exc}"}
+        reason = {403: "you are not allowed to decide it (approver role or segregation of duties)",
+                  404: "it no longer exists", 409: "it was already decided"}.get(exc.status, "open it in the portal")
+        return {"replace_original": False, "text": f"Not approved: {reason}."}
     enqueue(result["run_id"], "wake", email)
     return {"replace_original": True, "text": f"Approved by {email} in Slack."}
 

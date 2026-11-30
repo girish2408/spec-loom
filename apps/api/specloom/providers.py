@@ -48,7 +48,8 @@ def provider(harness_id: str, env: dict[str, str] | None = None) -> str:
     base = env.get("OPENAI_BASE_URL" if harness_id == "codex" else "GENERIC_BASE_URL", "")
     if base and _private(base):
         return "local"
-    if ".openai.azure.com" in base or ".cognitiveservices.azure.com" in base:
+    host = (urlparse(base).hostname or "").lower()
+    if host.endswith((".openai.azure.com", ".cognitiveservices.azure.com")):
         return "azure-openai"
     if harness_id == "codex":
         return "openai"
