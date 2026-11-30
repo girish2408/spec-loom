@@ -165,3 +165,22 @@ def test_eol_detection_and_blocking(tmp_path):
     assert ("python", "3.12") not in problems and ("nodejs", "22") not in problems
     for s in list_stacks():
         assert eol.check_stack(s, today=date(2026, 11, 30)) == [], s["id"]
+
+
+def test_refresh_eol_reports_and_rewrites(tmp_path, monkeypatch, capsys):
+    import runpy
+
+    mod = runpy.run_path(str(REPO / "scripts" / "refresh_eol.py"), run_name="not_main")
+    copy = tmp_path / "standards.yaml"
+    copy.write_text((REPO / "packs" / "standards.yaml").read_text())
+    live = {"python": {"3.12": date(2028, 10, 31), "3.16": date(2032, 10, 31)}}
+    mod["main"].__globals__["STANDARDS"] = copy
+    mod["main"].__globals__["fetch"] = lambda product: live.get(product) or {"1": False}
+    monkeypatch.setattr("sys.argv", ["refresh_eol.py", "--write"])
+    mod["main"]()
+    out = capsys.readouterr().out
+    assert "python 3.16: new cycle" in out
+    data = yaml.safe_load(copy.read_text())
+    assert str(data["runtimes"]["python"]["cycles"]["3.16"]) == "2032-10-31"
+    assert data["runtimes"]["go"]["cycles"]["1"] is False
+    assert "3.12" in data["runtimes"]["python"]["cycles"]

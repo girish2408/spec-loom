@@ -1,0 +1,32 @@
+# Golden project for the certified stack 'node-nestjs' (docs/specs/practices.md §6)
+stack: node-nestjs
+covers:
+- web
+- mobile
+- backend
+intake:
+  door: new
+  name: "FieldOps \u2014 work orders for field technicians"
+  description: Dispatchers create and assign work orders; technicians see their jobs on a mobile app, work offline on site,
+    attach photos and close jobs; managers see a dashboard of open and overdue orders.
+  platforms:
+  - web
+  - api
+  - ios
+  - android
+  features:
+  - Create and assign work orders
+  - Technician job list offline
+  - Attach photos and close a job
+  - Open and overdue dashboard
+  stack: node-nestjs
+  practice_options:
+  - offline
+  - multi-tenant
+  autonomy: L2
+certify:
+  min_score: 85
+  required_failures: 0
+  max_minutes: 240
+notes: Built from scratch every week by the Conformance workflow with a real coding agent; the practices gate's score is published.
+  Two failed weeks in a row move the stack to the community tier.

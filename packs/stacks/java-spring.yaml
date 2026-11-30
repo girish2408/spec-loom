@@ -1,5 +1,5 @@
 id: java-spring
-tier: community
+tier: certified
 kind: fullstack
 name: Java 21 + Spring Boot
 description: Spring Boot 4.1+ on Java 21 (LTS), React or Angular web, PostgreSQL. Common bank and enterprise standard.

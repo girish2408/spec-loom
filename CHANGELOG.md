@@ -25,12 +25,27 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 - Delivery leaders: portfolio with DORA metrics, delivery board, `POST /estimate` for bids, editing spec files in the
   portal with targeted re-runs, client sign-off pack (Word), per-client Org Profiles (`extends`), Arabic portal and
   right-to-left rules for generated apps.
+- Best practices as an enforced layer: practice packs (architecture, web, mobile, devops, cloud, sre, testing, AI)
+  with steering, checklists, standard versions and 170+ checked rules; the `g.practices` gate with a conformance
+  score in the portal and the sign-off pack; exclusions only with a reason.
+- Language packs for Python, TypeScript/JavaScript, Java, Kotlin, C#, Go, Swift, Dart/Flutter, Rust, PHP, Ruby and SQL.
+- Stack schema validation, support tiers (certified / community / experimental), a generated support matrix, and
+  `specloom stack draft` / `POST /stacks/draft` for bring-your-own stacks.
+- `g.eol`: blocks runtimes and frameworks past end of life (endoflife.date data, refreshed weekly).
+- 19 new stacks (Go, Django, Kotlin, Rust, Laravel, Rails, React SPA, Nuxt, Angular, Razor, Thymeleaf, SwiftUI,
+  Compose, Flutter, MAUI, serverless, event-driven, data pipelines, AI/RAG); deploy targets OpenShift, GKE, Cloud Run,
+  Azure Container Apps and serverless on AWS/Azure/GCP; Jenkins and Bitbucket Pipelines templates.
+- Golden projects for the certified stacks and a weekly Conformance workflow; full role guides with checklists.
 ### Security
 - `SPECLOOM_AUTH` defaults to `token`; `none` needs `SPECLOOM_ALLOW_NO_AUTH=1` (no automatic admin).
 - The bootstrap token is single-use: the first sign-in exchanges it for a personal admin token.
 - Security headers (CSP, HSTS over HTTPS, frame denial) and rate limiting (stricter on sign-in endpoints).
 - Segregation of duties on approvals; admin identities need a ledger Decision; sealed tool downloads are
   checksum-verified and scanners run from pinned images.
+### Changed
+- WCAG 2.2 AA replaces 2.1 and RFC 9457 replaces RFC 7807 throughout the packs.
+- `enterprise-dotnet` moves to .NET 10 and Angular 21 (.NET 8 and Angular 20 reached end of life in November 2026);
+  `java-spring` moves to Spring Boot 4.1.
 
 ## [0.6.0] - 2026-11-29
 ### Added

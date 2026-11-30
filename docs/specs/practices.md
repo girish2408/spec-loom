@@ -1,0 +1,208 @@
+# Best practices as an enforced layer
+
+Best practices in SpecLoom are rules that are checked, not advice. They live in packs, reach the agents as steering,
+are enforced by a gate before release, and are reported with a score in the portal and the client sign-off pack.
+
+## 1. Practice packs
+
+`packs/practices/<topic>/` holds:
+
+| File | Contents |
+|---|---|
+| `pack.yaml` | id, version, review dates, the standards (and versions) followed, `applies_to`, and the rules |
+| `steering.md` | What the agents follow. It goes into the prompt of each task the pack applies to. |
+| `checklist.md` | What human reviewers check |
+
+`applies_to` (and a rule's `when`) can filter by any of these. Anything left empty matches every product.
+
+- `tasks`: playbook ids such as `T05`, `build` or `T16`
+- `layers`: backend, web or mobile
+- `languages`
+- `deploy`: deploy targets
+- `options`: the product's practice options
+
+The packs shipped are:
+
+- `architecture`: architecture style ADR, layering tests, resilience, API design, data, security patterns
+- `web`
+- `mobile`
+- `devops`
+- `cloud`
+- `sre`
+- `testing`
+- `ai`: OWASP LLM Top 10, evals, RAG permissions
+
+### Every rule is checked
+
+| Check kind | Passes when |
+|---|---|
+| `exists` | a file matches one of the globs |
+| `contains` | a matching file contains the regex |
+| `absent` | no matching file contains the regex |
+| `command` | the command exits 0 in the task sandbox |
+| `gate` | another SpecLoom gate passed in this run, such as `g.dast`, `g.perf`, `g.contract` or `g.infra_verify` |
+
+A rule with no check, an unknown check kind, an unknown gate, or a standard that is missing from
+`packs/standards.yaml` makes the pack fail to load (`practices.validate_pack`). **A practice that nothing checks
+doesn't count.**
+
+Rule severity is either:
+
+- **required**: a failure blocks the release. The gate sends the work back to the build tasks.
+- **recommended**: a failure only lowers the score.
+
+### Practice options
+
+These switch on the optional rules. Set them on the intake as `practice_options`, or in the portal under
+"What the product needs":
+
+- `public`, `pwa`, `offline`, `events`, `ai`, `pii`, `payments`
+- `multi-tenant`, `feature-flags`, `gitops`, `chaos`
+- `graphql`, `grpc`
+- `rtl`: switched on automatically when the Org Profile's `standards.locales` includes Arabic, Hebrew, Persian or Urdu
+
+### Exclusions
+
+An organisation can exclude a rule only with a reason: Org Profile `practices.exclude: {RULE-ID: "reason"}`.
+Excluded rules are shown, with the reason, in the report and in the sign-off pack.
+
+## 2. The gates and the score
+
+`g.eol` and `g.practices` are added to every graph before the release point. That is the human release or merge
+approval when there is one, so the approver sees the score.
+
+`g.practices` runs every applicable rule and writes:
+
+- `docs/quality/practices.md`
+- `docs/quality/practices.json`
+
+**Score** = passed weight ÷ evaluated weight × 100. Required rules weigh 3, recommended rules weigh 1. Rules not run
+are left out of the score. In a simulated run, command checks don't run, and the report is produced but not
+enforced.
+
+When the run finalizes, rules backed by gates that run after release (DAST, live checks, infra verification) are
+re-scored. The run page shows the score, and the sign-off pack has a section on conformance.
+
+API endpoints:
+
+- `GET /practices`
+- `GET /practices/{id}`
+- `GET /products/practices?product=`
+
+CLI: `specloom practices <folder> --stack <id> [--run]`
+
+## 3. Language packs and stack schema
+
+`packs/languages/<lang>.yaml` defines, for one language:
+
+- the formatter, linter, type checker, unit tests and coverage
+- SAST rulesets and the dependency audit
+- the lockfile, layout and naming
+- the commands the gates run
+- idioms
+- the runtime, as its endoflife.date product
+
+The languages covered are:
+
+- Python, TypeScript/JavaScript, Java, Kotlin, C#
+- Go, Swift, Dart/Flutter, Rust, PHP, Ruby
+- SQL (sqlfluff + squawk)
+
+A stack pack declares `toolchain.<layer>.language`, and the language pack fills in the rest. A stack is
+**supported** only when every code layer declares all twelve of these:
+
+1. formatter
+2. linter
+3. type checker
+4. unit tests
+5. integration tests
+6. end-to-end tests
+7. coverage
+8. SAST
+9. dependency audit
+10. layout
+11. build
+12. container recipe
+
+A field may only be `n/a`, with a reason, for the type checker, integration tests, e2e tests, container, coverage
+and dependency audit. A value containing `TODO` is not declared. `stackspec.validate` explains what is missing.
+
+### Support tiers
+
+| Tier | Meaning |
+|---|---|
+| Certified | Has a golden project (`benchmarks/golden-projects/<stack>/golden.yaml`) and passes the weekly conformance run (§6) |
+| Community | Declares the full toolchain and validates |
+| Experimental | A draft or incomplete pack |
+
+`docs/guide/support-matrix.md` is generated by `scripts/gen_support_matrix.py`. A test fails when it is out of date.
+
+### Bring your own stack
+
+`specloom stack draft --describe "Go chi API with a React SPA" [--repo path]` (or `POST /stacks/draft`) writes a
+draft pack at tier experimental:
+
+- It picks languages from the description and from the repository's files.
+- It takes lanes from the repository's conventions.
+- It lists the problems left to fix.
+
+`specloom stack validate` checks every pack.
+
+## 4. End-of-life check
+
+`packs/standards.yaml → runtimes` holds endoflife.date cycles for:
+
+- Python, Node.js, .NET, Java (Temurin), Go, PHP, Ruby
+- PostgreSQL, Spring Boot, Angular, Django, Laravel, Rails
+
+`g.eol` reads the version declarations in the product (`eol.detect`):
+
+- `.python-version`, `pyproject.toml`, `package.json`, `.nvmrc`
+- `go.mod`, `*.csproj`, `pom.xml` / Gradle, `composer.json`
+- `Gemfile`, `.ruby-version`
+- Dockerfile `FROM` lines and compose images
+
+It also reads the stack pack's own declared versions. It blocks:
+
+- a cycle past its end of life
+- a cycle older than every listed cycle
+- a non-LTS Java release
+- an odd-numbered Node.js release
+
+The weekly Framework health workflow compares the data with the live API (`scripts/refresh_eol.py`). It raises the
+health issue when anything changed; `--write` updates the file.
+
+## 5. Stacks and targets
+
+| Kind | Stacks |
+|---|---|
+| Backend | `go-chi`, `python-django`, `kotlin-spring`, `rust-axum`, `php-laravel`, `ruby-rails` |
+| Web | `react-spa`, `vue-nuxt`, `angular-spring`, `dotnet-razor`, `java-thymeleaf` |
+| Mobile | `ios-swiftui`, `android-compose`, `flutter`, `dotnet-maui` |
+| Other architectures | `serverless`, `event-driven`, `data-pipeline`, `ai-rag` |
+| Original stacks | `standard`, `node-nestjs`, `java-spring`, `enterprise-dotnet` |
+
+Deploy targets:
+
+- `local`, `railway`, `azure`, `aws`, `gcp`
+- `aks`, `eks`, `gke`, `openshift`
+- `cloudrun`, `aca`
+- `serverless-aws`, `serverless-azure`, `serverless-gcp`
+
+CI templates: GitHub Actions, Azure Pipelines, GitLab CI, Jenkins and Bitbucket Pipelines (Org Profile
+`standards.ci`).
+
+## 6. Proof: golden projects and weekly conformance
+
+Each certified stack has a golden project: a fixed web + mobile + backend request with practice options and a
+certification bar (`min_score`, `required_failures`). Every week the Conformance workflow
+(`benchmarks/conformance.py`):
+
+1. builds each golden project from scratch with a real coding agent
+2. reads the practices gate's report
+3. publishes the scoreboard in the job summary and as an artifact
+
+A stack that fails two weeks in a row moves to the community tier.
+
+Role guides (`packs/roles/`) give every agent role its mission, what it owns, how it works, the practice packs it
+follows, a done checklist, what it never does, and its hand-off.

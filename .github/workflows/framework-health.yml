@@ -19,9 +19,12 @@ jobs:
       - id: health
         run: python scripts/framework_health.py >> "$GITHUB_OUTPUT"
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: eol
+        name: Compare end-of-life data with endoflife.date
+        run: python scripts/refresh_eol.py >> framework-health.md
       - run: cat framework-health.md >> "$GITHUB_STEP_SUMMARY"
       - name: Open or update the Framework health issue
-        if: steps.health.outputs.attention == 'true'
+        if: steps.health.outputs.attention == 'true' || steps.eol.outputs.eol_changes == 'true'
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
           number=$(gh issue list --state open --label framework-health --json number --jq '.[0].number')

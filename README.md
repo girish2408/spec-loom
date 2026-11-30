@@ -38,6 +38,7 @@ Everything is driven from a web portal. Users never need a terminal.
 | Instructions are hidden in code | **Playbooks** — every task, document template, role and review checklist is markdown in `packs/` |
 | Real companies have existing repos, tools and identity | **Enterprise fit** — adopt a repo in place and deliver as pull requests, multi-repo programmes, Jira / Azure Boards / ServiceNow, Slack / Teams approvals, OIDC + SCIM, Vault / Key Vault, SIEM export, Helm ([integrations.md](docs/specs/integrations.md), [repos.md](docs/specs/repos.md)) |
 | "Can we trust what the AI produced?" | **Trust** — framework version stamp, replay of every task (model, prompt hash, playbook version, evidence), model pinning, quality trends, harness parity ([trust.md](docs/specs/trust.md)) |
+| "Best practices" are usually just advice | **Enforced practices** — practice packs (architecture, web, mobile, DevOps, cloud, SRE, testing, AI) whose every rule is checked by a gate, a conformance score in the sign-off pack, 23 stacks in 12 languages with support tiers, end-of-life blocking ([practices.md](docs/specs/practices.md), [support matrix](docs/guide/support-matrix.md)) |
 | Delivery leaders need numbers, not logs | **Portfolio** — DORA metrics and cost per product, delivery board, estimates for bids, a Word sign-off pack for the client ([delivery.md](docs/specs/delivery.md)) |
 
 ## Idea in → live product out

@@ -1,5 +1,5 @@
 id: enterprise-dotnet
-tier: community
+tier: certified
 kind: fullstack
 name: Enterprise .NET + Angular
 description: Common corporate standard — .NET 10 (LTS) Web API, Angular, SQL Server, native mobile. Terraform or Bicep; Helm on AKS.

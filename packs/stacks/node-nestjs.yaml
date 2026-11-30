@@ -1,5 +1,5 @@
 id: node-nestjs
-tier: community
+tier: certified
 kind: fullstack
 name: Node.js + NestJS
 description: NestJS on Node 22 (LTS) with TypeScript end to end, Next.js web, PostgreSQL.
