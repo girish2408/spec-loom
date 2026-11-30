@@ -25,9 +25,14 @@ from .test_e2e import NEW, _wait, _wait_pending
 def test_token_mode_enforces_roles(isolated_env, monkeypatch):
     monkeypatch.setenv("SPECLOOM_AUTH", "token")
     monkeypatch.setenv("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "boot-123")
-    admin = {"Authorization": "Bearer boot-123"}
+    boot = {"Authorization": "Bearer boot-123"}
     with TestClient(app) as client:
         assert client.get("/meta").status_code == 401
+        assert client.get("/meta", headers=boot).status_code == 403  # setup token only exchanges
+        first = client.post("/auth/bootstrap", json={"subject": "owner@acme.com"}, headers=boot)
+        assert first.status_code == 201
+        assert client.post("/auth/bootstrap", json={}, headers=boot).status_code == 401  # single use
+        admin = {"Authorization": f"Bearer {first.json()['token']}"}
         viewer = client.post("/auth/tokens", json={"name": "viewer-token", "subject": "vi@acme.com", "roles": ["viewer"]},
                              headers=admin).json()["token"]
         req = client.post("/auth/tokens", json={"name": "requester-token", "subject": "re@acme.com", "roles": ["requester"]},

@@ -193,3 +193,9 @@ benchmark. A weekly workflow checks tool releases and review dates. See [docs/sp
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). SpecLoom is built spec-first: change the spec in `docs/specs/` before the code.
+
+## Licence
+
+Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions need a DCO sign-off
+([CONTRIBUTING.md](CONTRIBUTING.md)). Community vs Enterprise: [EDITIONS.md](EDITIONS.md). Docs site: built from
+`docs/` with `mkdocs build` and published to GitHub Pages.

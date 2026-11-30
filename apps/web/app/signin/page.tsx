@@ -21,7 +21,13 @@ export default function SignIn() {
     setError(null);
     setToken((value ?? token).trim());
     try {
-      const me = await api<Me>("/auth/me");
+      let me = await api<Me>("/auth/me");
+      if (me.subject === "bootstrap-admin") {
+        // The setup token is single-use: swap it for a personal admin token, which is what gets stored.
+        const minted = await api<{ token: string }>("/auth/bootstrap", { method: "POST", body: JSON.stringify({ subject: "admin" }) });
+        setToken(minted.token);
+        me = await api<Me>("/auth/me");
+      }
       const next = new URLSearchParams(window.location.search).get("next") || "/";
       window.location.href = next.startsWith("/") ? next : "/";
       return me;

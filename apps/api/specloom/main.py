@@ -79,6 +79,10 @@ class StripApiPrefix:
         await self.inner(scope, receive, send)
 
 
+from .hardening import RateLimit, SecureHeaders  # noqa: E402
+
+app.add_middleware(RateLimit)
+app.add_middleware(SecureHeaders)
 app.add_middleware(StripApiPrefix)
 app.add_middleware(PortalMiddleware)  # outermost: bundled portal at /, API at /api (pip install)
 
@@ -121,6 +125,30 @@ def me(request: Request) -> dict:
     return {"subject": who.subject, "roles": sorted(who.roles), "mode": who.mode, "tenant": who.tenant,
             "tenant_name": (info or {}).get("name"), "tenancy": "multi" if tenancy.multi() else "single",
             "platform_admin": who.platform}
+
+
+class BootstrapRequest(BaseModel):
+    subject: str = Field(default="admin", min_length=2, max_length=200)
+
+
+@app.post("/auth/bootstrap", status_code=201)
+def bootstrap_exchange(body: BootstrapRequest, request: Request) -> dict:
+    """Exchange the single-use setup token for a personal admin token (the setup token then stops working)."""
+    from .auth import BOOTSTRAP_SUBJECT
+
+    who = principal(request)
+    if who.subject != BOOTSTRAP_SUBJECT:
+        raise HTTPException(409, "Already signed in with a personal token")
+    token = new_token()
+    roles = ["admin", "platform-admin"] if tenancy.multi() else ["admin"]
+    with session_scope() as s:
+        row = ApiToken(name="first admin (from setup token)", subject=body.subject, roles=roles, tenant="default",
+                       token_hash=hash_token(token), created_by=BOOTSTRAP_SUBJECT)
+        s.add(row)
+        s.flush()
+        token_id = row.id
+    audit.record(BOOTSTRAP_SUBJECT, "token.bootstrap", f"token:{token_id}", {"subject": body.subject})
+    return {"id": token_id, "token": token, "note": "The setup token is now spent. Keep this one safe."}
 
 
 class TokenRequest(BaseModel):

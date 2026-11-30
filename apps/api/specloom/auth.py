@@ -45,10 +45,24 @@ class Principal:
 
 
 def auth_mode() -> str:
-    mode = os.environ.get("SPECLOOM_AUTH", "none").lower()
+    """Default is `token`. `none` (everyone is admin) is refused unless explicitly allowed for local development."""
+    mode = os.environ.get("SPECLOOM_AUTH", "token").lower()
     if mode not in ("none", "token", "proxy"):
         raise RuntimeError(f"SPECLOOM_AUTH must be none, token or proxy (got {mode})")
+    if mode == "none" and os.environ.get("SPECLOOM_ALLOW_NO_AUTH") != "1":
+        raise RuntimeError("SPECLOOM_AUTH=none gives every visitor admin rights. Use token or proxy; for local "
+                           "development only, also set SPECLOOM_ALLOW_NO_AUTH=1.")
     return mode
+
+
+BOOTSTRAP_SUBJECT = "bootstrap-admin"
+BOOTSTRAP_PATHS = ("/auth/bootstrap", "/auth/me")
+
+
+def bootstrap_consumed() -> bool:
+    """The bootstrap token is single-use: once exchanged for a personal admin token it stops working."""
+    with session_scope() as s:
+        return s.scalar(select(ApiToken.id).where(ApiToken.created_by == BOOTSTRAP_SUBJECT).limit(1)) is not None
 
 
 def hash_token(token: str) -> str:
@@ -112,7 +126,12 @@ def principal(request: Request) -> Principal:
         raise HTTPException(401, "Sign in with a SpecLoom access token")
     bootstrap = os.environ.get("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN")
     if bootstrap and secrets.compare_digest(token, bootstrap):
-        return Principal("bootstrap-admin", frozenset({"admin"}), "token")
+        if bootstrap_consumed():
+            raise HTTPException(401, "The setup token has already been used. Sign in with your personal token.")
+        if request.scope.get("path") not in BOOTSTRAP_PATHS:
+            raise HTTPException(403, "The setup token can only be exchanged for a personal admin token "
+                                     "(POST /auth/bootstrap).")
+        return Principal(BOOTSTRAP_SUBJECT, frozenset({"admin"}), "token")
     with session_scope() as s:
         row = s.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
         if row is None or row.revoked_at is not None:

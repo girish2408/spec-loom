@@ -34,3 +34,6 @@ apps/api/dist/
 apps/api/build/
 packages/*/dist/
 *.tgz
+.coverage
+coverage.xml
+site/
