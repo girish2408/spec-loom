@@ -1,0 +1,15 @@
+id: serverless-aws
+name: AWS Lambda (serverless)
+description: Lambda functions behind API Gateway (HTTP API), DynamoDB or Aurora Serverless v2, Secrets Manager, OpenTofu.
+provider: aws
+default_region: me-central-1
+credentials: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION]
+cli: aws
+deploy: |
+  OpenTofu in infra/serverless-aws/: one Lambda per use case (arm64, Node 22 or Python 3.12 runtime, an execution
+  role per function with least privilege), API Gateway HTTP API with JWT authorizer and throttling, DynamoDB (on-demand,
+  PITR) or Aurora Serverless v2 PostgreSQL in private subnets, Secrets Manager, CloudWatch alarms, X-Ray /
+  OpenTelemetry layer, WAF for public APIs. Deploy with Lambda aliases and CodeDeploy linear/canary traffic shifting
+  with automatic rollback on alarms. Write deploy/outputs.json with api_url and the function names.
+verify: "aws lambda list-functions --query \"length(Functions[?starts_with(FunctionName, '{slug}-{env}')])\""
+state_backend: OpenTofu state in an S3 backend with a DynamoDB lock table; never locally.

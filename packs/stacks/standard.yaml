@@ -1,4 +1,6 @@
 id: standard
+tier: certified
+kind: fullstack
 name: Standard (recommended)
 description: TypeScript web, Expo mobile, FastAPI backend, PostgreSQL. One language per layer, widely hireable.
 layers:
@@ -15,3 +17,32 @@ lanes:
   mobile: { owns: ["apps/mobile/**"], test: "npm --prefix apps/mobile test" }
   infra: { owns: ["infra/**", "docker-compose.yml", ".github/**"], test: "docker compose config -q" }
   docs: { owns: ["docs/**", "README.md"] }
+# Full toolchain per code layer (stackspec.py). Language packs supply formatter, linter, type checker, unit tests,
+# coverage, SAST, dependency audit, layout and naming; this adds integration / e2e tests, build and container.
+toolchain:
+  backend:
+    language: python
+    version: "3.12"
+    framework: FastAPI
+    integration: pytest + Testcontainers (PostgreSQL, Redis)
+    e2e: Playwright against the running stack (tests/e2e)
+    build: uv build (wheel) or pip install -e .
+    container: python:3.12-slim multi-stage → non-root distroless-style runtime, read-only filesystem, HEALTHCHECK
+    architecture: { tool: import-linter, config: services/api/.importlinter }
+  web:
+    language: typescript
+    version: "22"
+    framework: Next.js
+    integration: Vitest + Testing Library + MSW
+    e2e: Playwright (+ axe, screenshots)
+    build: next build
+    container: node:22-alpine build → static export served by nginx-unprivileged (or Node runtime as non-root)
+    architecture: { tool: dependency-cruiser, config: apps/web/.dependency-cruiser.cjs }
+  mobile:
+    language: typescript
+    version: "22"
+    framework: React Native + Expo
+    integration: Jest + React Native Testing Library
+    e2e: Maestro flows (apps/mobile/.maestro)
+    build: eas build (iOS + Android)
+    container: "n/a: mobile apps ship through the app stores (EAS Submit)"

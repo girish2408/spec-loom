@@ -1,0 +1,46 @@
+# bitbucket-pipelines.yml — build, test and scan on every pull request; sign, attest and deploy from main.
+# Same checks as SpecLoom's gates. Deploy with Bitbucket OIDC (oidc: true) to the cloud's federated identity —
+# no long-lived cloud keys in repository variables.
+image: <image with the lane toolchain>
+definitions:
+  steps:
+    - step: &test
+        name: Lint + test
+        script:
+          - <install + format check + lint + type check + test with coverage for each lane>
+        artifacts: ["**/junit*.xml", "**/coverage/**"]
+    - step: &sast
+        name: SAST (Semgrep)
+        image: semgrep/semgrep
+        script: [semgrep scan --config p/owasp-top-ten --config p/cwe-top-25 --error .]
+    - step: &secrets
+        name: Secrets (gitleaks)
+        image: { name: ghcr.io/gitleaks/gitleaks:v8.21.2 }
+        clone: { depth: full }
+        script: [gitleaks detect --source . --redact]
+    - step: &deps
+        name: Dependencies + IaC (Trivy 0.69.3 — never 0.69.4-0.69.6)
+        image: aquasec/trivy:0.69.3
+        script: [trivy fs --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .]
+pipelines:
+  pull-requests:
+    "**":
+      - parallel: [{ step: *test }, { step: *sast }, { step: *secrets }, { step: *deps }]
+  branches:
+    main:
+      - parallel: [{ step: *test }, { step: *sast }, { step: *secrets }, { step: *deps }]
+      - step:
+          name: Image, SBOM, signature
+          services: [docker]
+          oidc: true
+          script:
+            - docker build -t "$REGISTRY/$APP:$BITBUCKET_COMMIT" . && docker push "$REGISTRY/$APP:$BITBUCKET_COMMIT"
+            - syft "$REGISTRY/$APP:$BITBUCKET_COMMIT" -o cyclonedx-json > sbom.cdx.json
+            - cosign sign --yes "$REGISTRY/$APP:$BITBUCKET_COMMIT"
+            - cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$REGISTRY/$APP:$BITBUCKET_COMMIT"
+          artifacts: [sbom.cdx.json]
+      - step:
+          name: Deploy staging (canary, auto rollback)
+          deployment: staging
+          oidc: true
+          script: ["<helm upgrade --install --atomic --wait … / platform canary command>"]

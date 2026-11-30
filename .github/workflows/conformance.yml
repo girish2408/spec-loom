@@ -1,0 +1,53 @@
+name: Conformance
+
+# Every certified stack's golden project is built from scratch with a real coding agent and scored by the practices
+# gate (benchmarks/conformance.py). The scoreboard is published in the job summary and as an artifact.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 1 * * 0"   # weekly, Sunday 01:41 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [standard, node-nestjs, java-spring, enterprise-dotnet]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start SpecLoom
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SPECLOOM_WORKSPACE_HOST: ${{ runner.temp }}/projects
+          SPECLOOM_SOURCES_HOST: ${{ runner.temp }}/sources
+        run: |
+          mkdir -p "$SPECLOOM_WORKSPACE_HOST" "$SPECLOOM_SOURCES_HOST"
+          printf 'ANTHROPIC_API_KEY=%s\nSPECLOOM_AUTH=none\nSPECLOOM_ALLOW_NO_AUTH=1\n' "$ANTHROPIC_API_KEY" > .env
+          docker compose up -d --build --wait db api worker
+      - run: pip install httpx pyyaml
+      - name: Build and score ${{ matrix.stack }}
+        env:
+          STACK: ${{ matrix.stack }}
+        run: python benchmarks/conformance.py --stack "$STACK" --out results || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conformance-${{ matrix.stack }}
+          path: results/conformance-*.json
+
+  publish:
+    needs: run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: conformance-*, path: results, merge-multiple: true }
+      - run: pip install httpx pyyaml
+      - run: python benchmarks/conformance.py publish results/*.json | tee -a "$GITHUB_STEP_SUMMARY" | tee scoreboard.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: conformance-scoreboard, path: scoreboard.md }

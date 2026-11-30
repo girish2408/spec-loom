@@ -1,0 +1,25 @@
+id: rust
+name: Rust
+files: [Cargo.toml]
+runtime: { eol: rust, default: "stable", policy: latest-stable-with-msrv, detect: ["rust-toolchain.toml:channel", "Cargo.toml:rust-version"] }
+formatter: rustfmt
+linter: clippy (-D warnings, pedantic where practical)
+type_checker: cargo check (the compiler)
+unit: cargo test (+ cargo nextest)
+coverage: cargo llvm-cov
+sast: { semgrep: [p/rust], extra: cargo-geiger for unsafe code }
+dependency_audit: cargo audit + cargo deny (licences, advisories, bans)
+lockfile: Cargo.lock
+layout: "Cargo workspace: crates/<context>/ (lib) and crates/<app>/ (bin); src/lib.rs exposes the domain; tests/ for integration"
+naming: "snake_case functions, modules and variables; UpperCamelCase types and traits; SCREAMING_SNAKE constants"
+commands:
+  format_check: cargo fmt --all --check
+  lint: cargo clippy --all-targets -- -D warnings
+  typecheck: cargo check --all-targets
+  test: cargo llvm-cov --fail-under-lines {coverage_min}
+  audit: cargo audit && cargo deny check
+configs: [Cargo.toml, rust-toolchain.toml, deny.toml]
+idioms:
+  - No unwrap()/expect() outside tests and main; typed errors with thiserror, context with anyhow at the edge.
+  - No unsafe without a SAFETY comment and a reviewer sign-off.
+  - Borrow instead of clone; newtypes for domain identifiers.

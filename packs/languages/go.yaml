@@ -1,0 +1,27 @@
+id: go
+name: Go
+aliases: [golang]
+files: [go.mod]
+runtime: { eol: go, default: "1.27", detect: ["go.mod:go", "Dockerfile:FROM golang"] }
+formatter: gofmt (goimports)
+linter: golangci-lint (govet, staticcheck, errcheck, gosec, revive, errorlint)
+type_checker: go vet (the compiler is the type checker)
+unit: go test with testify or the standard library
+coverage: go test -coverprofile
+sast: { semgrep: [p/golang, p/owasp-top-ten], extra: gosec (via golangci-lint) }
+dependency_audit: govulncheck
+lockfile: go.sum
+layout: "cmd/<app>/main.go, internal/<context>/ for private code, pkg/ only for code meant to be imported by others"
+naming: "MixedCaps exported, mixedCaps unexported; short package names in lowercase, no underscores; -er interfaces"
+commands:
+  format_check: test -z "$(gofmt -l .)"
+  lint: golangci-lint run
+  typecheck: go vet ./...
+  test: go test -race -coverprofile=coverage.out ./...
+  audit: govulncheck ./...
+configs: [go.mod, .golangci.yml]
+idioms:
+  - Return errors, wrap them with %w, check them with errors.Is/As; never ignore an error.
+  - context.Context as the first parameter of anything that does I/O; respect cancellation.
+  - Accept interfaces, return structs; keep interfaces small and defined by the consumer.
+  - No goroutine without an owner that stops it; use errgroup.

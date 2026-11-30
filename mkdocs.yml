@@ -25,6 +25,7 @@ nav:
   - Architecture: guide/architecture.md
   - Admin guide: guide/admin.md
   - Playbook authoring: guide/playbooks.md
+  - Supported stacks: guide/support-matrix.md
   - API reference: guide/api.md
   - Specifications:
       - Constitution: specs/constitution.md
@@ -38,6 +39,7 @@ nav:
       - Integrations: specs/integrations.md
       - Trust in output: specs/trust.md
       - Delivery leaders: specs/delivery.md
+      - Best practices: specs/practices.md
   - Releasing: releasing.md
   - Versioning: versioning.md
   - Framework changelog: framework-changelog.md

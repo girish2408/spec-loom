@@ -1,0 +1,18 @@
+id: openshift
+name: Red Hat OpenShift (on-premises or managed)
+description: An existing OpenShift 4 cluster (on-premises, ROSA or ARO), Helm for the app, the company's database.
+provider: onprem
+default_region: on-premises
+credentials: [OPENSHIFT_SERVER, OPENSHIFT_TOKEN]
+cli: oc
+deploy: |
+  Deploy into the project {slug}-{env} on the existing cluster named in the guidelines (no platform provisioning).
+  Images from the internal registry or the company registry; UBI minimal base images; workloads run under the
+  restricted-v2 SCC (random non-root UID, no privilege escalation, read-only root filesystem where possible).
+  Helm chart from deploy/helm/{slug}: Deployments with probes, requests/limits, PodDisruptionBudget, HPA, a Route with
+  edge TLS (or the company ingress), NetworkPolicies (default deny), secrets from the company vault (External
+  Secrets Operator or the Vault agent). Database: the company's managed PostgreSQL (connection from the guidelines)
+  or the Crunchy Postgres operator. `helm upgrade --install --atomic --wait`.
+  Write deploy/outputs.json with web_url, api_url, the project and the Helm release name.
+verify: "oc get deploy -n {slug}-{env} -o name | wc -l"
+state_backend: No cloud state; the Helm release history in the cluster is the record. Keep values files in git.

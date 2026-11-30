@@ -1,0 +1,80 @@
+id: cloud
+name: Cloud best practices (Well-Architected)
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 120
+standards:
+  - { id: aws-well-architected, version: "2024 (6 pillars)" }
+  - { id: azure-well-architected, version: "2024 (5 pillars)" }
+  - { id: gcp-well-architected, version: "2024" }
+applies_to:
+  deploy: [aws, azure, gcp, aks, eks, gke, cloudrun, aca, openshift, serverless-aws, serverless-azure, serverless-gcp]
+  tasks: [T05, T06, T11, T17, T18]
+rules:
+  # pillar map
+  - id: CLD-WAF-01
+    title: Well-Architected review written, one section per pillar (reliability, security, cost, performance, operations, sustainability)
+    check: { kind: contains, paths: ["docs/spec/well-architected.md"], pattern: "(?is)reliab.*secur.*cost.*perform.*operat.*sustain" }
+    fix: Write docs/spec/well-architected.md mapping each pillar to the design choices and the check that proves it.
+  # security / identity
+  - id: CLD-ID-01
+    title: Workloads use workload / managed identity, not static keys
+    check: { kind: contains, paths: ["infra/*", "deploy/*"], pattern: "(?i)(managed_identity|user_assigned_identity|identity\\s*\\{|aws_iam_role|irsa|eks_pod_identity|workload_identity|service_account_email|serviceAccountName|azurerm_federated_identity_credential)" }
+  - id: CLD-ID-02
+    title: No access keys or secrets created in infrastructure code
+    check: { kind: absent, paths: ["infra/*.tf", "infra/*/*.tf", "infra/*.bicep", "infra/*/*.bicep"], pattern: "(aws_iam_access_key|google_service_account_key|azurerm_storage_account_sas|client_secret\\s*=\\s*\")" }
+  - id: CLD-ID-03
+    title: No wildcard IAM permissions
+    check: { kind: absent, paths: ["infra/*", "deploy/*"], pattern: "(\"Action\"\\s*:\\s*\"\\*\"|actions\\s*=\\s*\\[\\s*\"\\*\"|\"\\*:\\*\"|roles/owner|roles/editor|role_definition_name\\s*=\\s*\"Owner\")" }
+  # networking
+  - id: CLD-NET-01
+    title: Databases are private (private endpoint / no public access)
+    check: { kind: absent, paths: ["infra/*", "infra/*/*"], pattern: "(publicly_accessible\\s*=\\s*true|public_network_access_enabled\\s*=\\s*true|ipv4_enabled\\s*=\\s*true|publicNetworkAccess:\\s*'Enabled')" }
+  - id: CLD-NET-02
+    title: Private endpoints / private service connect for data services
+    severity: recommended
+    check: { kind: contains, paths: ["infra/*", "infra/*/*"], pattern: "(?i)(private_endpoint|privateEndpoints|aws_vpc_endpoint|private_service_connect|private_ip_google_access|privateLink)" }
+  - id: CLD-NET-03
+    title: Public apps sit behind a WAF
+    when: { options: [public] }
+    check: { kind: contains, paths: ["infra/*", "infra/*/*", "deploy/*"], pattern: "(?i)(wafv2|web_application_firewall|waf_policy|front_door_firewall|cloud_armor|security_policy|application_gateway_waf)" }
+  # reliability
+  - id: CLD-REL-01
+    title: Production is multi-AZ / zone-redundant
+    check: { kind: contains, paths: ["infra/*", "infra/*/*", "deploy/*"], pattern: "(?i)(multi_az\\s*=\\s*true|zone_redundan|zones\\s*=|availability_type\\s*=\\s*\"REGIONAL\"|topologySpreadConstraints|availabilityZones|high_availability)" }
+  - id: CLD-REL-02
+    title: Backups with point-in-time restore on the database
+    check: { kind: contains, paths: ["infra/*", "infra/*/*"], pattern: "(?i)(backup_retention|point_in_time|pitr|backup_configuration|geo_redundant_backup)" }
+  - id: CLD-REL-03
+    title: RPO and RTO stated per app
+    check: { kind: contains, paths: ["docs/spec/nfr.md"], pattern: "(?is)RPO.{0,200}RTO|RTO.{0,200}RPO" }
+  - id: CLD-REL-04
+    title: Disaster-recovery runbook with a tested restore
+    check: { kind: contains, paths: ["docs/spec/runbook.md", "docs/runbooks/*.md"], pattern: "(?i)(disaster recovery|restore (drill|test|tested))" }
+  # cost
+  - id: CLD-COST-01
+    title: Infracost estimate on infrastructure changes
+    check: { kind: contains, paths: [".github/workflows/*.yml", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml", "docs/spec/infra-plan.md"], pattern: "(?i)infracost" }
+  - id: CLD-COST-02
+    title: Budgets and cost alerts defined in IaC
+    check: { kind: contains, paths: ["infra/*", "infra/*/*"], pattern: "(?i)(aws_budgets_budget|azurerm_consumption_budget|google_billing_budget|budget)" }
+  - id: CLD-COST-03
+    title: Every resource is tagged (owner, env, cost-center)
+    check: { kind: contains, paths: ["infra/*", "infra/*/*"], pattern: "(?i)(default_tags|tags\\s*=|labels\\s*=)" }
+  - id: CLD-COST-04
+    title: Rightsizing notes and autoscaling limits
+    severity: recommended
+    check: { kind: contains, paths: ["infra/*", "infra/*/*", "deploy/*", "docs/spec/infra-plan.md"], pattern: "(?i)(autoscal|min_replicas|max_replicas|minReplicas|maxReplicas|rightsiz)" }
+  # residency + operations + sustainability
+  - id: CLD-RES-01
+    title: Resources only in the allowed regions (infra policy gate)
+    gate: g.infra_policy
+    check: { kind: gate, gate: g.infra_policy }
+  - id: CLD-OPS-01
+    title: Resources verified to exist after deployment
+    gate: g.infra_verify
+    check: { kind: gate, gate: g.infra_verify }
+  - id: CLD-SUS-01
+    title: Sustainability choices recorded (region carbon, ARM/Graviton/Ampere instances, scale to zero)
+    severity: recommended
+    check: { kind: contains, paths: ["docs/spec/well-architected.md"], pattern: "(?i)(graviton|ampere|arm64|scale to zero|carbon)" }

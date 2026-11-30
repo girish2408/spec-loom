@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -354,6 +355,72 @@ def list_packs(_: Principal = Depends(viewer)) -> dict:
         "org_profiles": packs.list_org_profiles(),
         "clouds": packs.list_clouds(),
     }
+
+
+@app.get("/practices")
+def list_practices(_: Principal = Depends(viewer)) -> dict:
+    """Practice packs (enforced best practices), language packs, and the stack support matrix."""
+    from . import practices, stackspec
+
+    try:
+        return {"practices": practices.summary(),
+                "languages": sorted({v["id"] for v in stackspec.languages().values()}),
+                "matrix": stackspec.matrix(packs.list_stacks())}
+    except packs.PackError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@app.get("/practices/{pack_id}")
+def practice_detail(pack_id: str, _: Principal = Depends(viewer)) -> dict:
+    from . import practices
+
+    try:
+        pack = practices.get(pack_id)
+    except packs.PackError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {**{k: v for k, v in pack.items() if not k.startswith("_")}, "steering": pack["_steering"],
+            "checklist": pack["_checklist"]}
+
+
+@app.get("/products/practices")
+def product_practices(product: str, who: Principal = Depends(viewer)) -> dict:
+    """The latest practice-conformance report of a product (written by the g.practices gate)."""
+    from . import practices
+
+    report = practices.read_report(Path(_product_of(product, who).workspace_path))
+    if report is None:
+        raise HTTPException(404, "No conformance report yet: it is written when the practices gate runs")
+    return report
+
+
+class StackDraftBody(BaseModel):
+    id: str = Field(default="custom", pattern=r"^[a-z0-9][a-z0-9-]{1,40}$")
+    description: str = Field(default="", max_length=4000)
+    source_path: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+@app.post("/stacks/draft")
+def stack_draft(body: StackDraftBody, who: Principal = Depends(admin)) -> dict:
+    """Bring your own stack: a draft stack pack (tier experimental) from a description or a repo, validated."""
+    from . import stackspec
+
+    repo = None
+    if body.source_path:
+        sources = get_settings().sources_root
+        if sources is None:
+            raise HTTPException(422, "No sources folder is configured (SPECLOOM_SOURCES_ROOT)")
+        root = os.path.realpath(str(sources))
+        name = body.source_path
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or ".." in name:
+            raise HTTPException(422, "source_path must be one folder name under the sources root")
+        full = os.path.realpath(os.path.join(root, name))
+        if not full.startswith(root + os.sep) or not os.path.isdir(full):
+            raise HTTPException(404, "Source folder not found")
+        repo = Path(full)
+    if not body.description.strip() and repo is None:
+        raise HTTPException(422, "Describe the stack or point at a source folder")
+    audit.record(who.subject, "stack.draft", body.id)
+    return stackspec.draft(body.description, repo, body.id)
 
 
 @app.get("/playbooks")

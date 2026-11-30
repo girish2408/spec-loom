@@ -1,0 +1,33 @@
+# Golden project for the certified stack 'enterprise-dotnet' (docs/specs/practices.md §6)
+stack: enterprise-dotnet
+covers:
+- web
+- mobile
+- backend
+intake:
+  door: new
+  name: "Permits \u2014 building permit applications"
+  description: Citizens apply for building permits on the web or mobile app, upload drawings, pay the fee and track status;
+    officers review applications in a queue, request changes or approve; an SLA timer per stage.
+  platforms:
+  - web
+  - api
+  - ios
+  - android
+  features:
+  - Apply for a permit with drawings
+  - Pay the application fee
+  - Track application status
+  - Officer review queue with SLA
+  stack: enterprise-dotnet
+  practice_options:
+  - pii
+  - payments
+  - public
+  autonomy: L2
+certify:
+  min_score: 85
+  required_failures: 0
+  max_minutes: 240
+notes: Built from scratch every week by the Conformance workflow with a real coding agent; the practices gate's score is published.
+  Two failed weeks in a row move the stack to the community tier.

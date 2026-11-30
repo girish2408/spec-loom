@@ -21,7 +21,7 @@ Every line has a number. T05 designs for these, T07 sizes for them, T18 tests th
 <From the guardrails and the Org Profile security standard.>
 
 ## Accessibility
-<Standard from the Org Profile, default WCAG 2.1 AA; languages and right-to-left.>
+<Standard from the Org Profile, default WCAG 2.2 AA; languages and right-to-left.>
 
 ## Observability
 <Logs, metrics, traces, alerts, retention.>

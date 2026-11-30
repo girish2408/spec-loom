@@ -27,7 +27,7 @@ jobs:
           SPECLOOM_SOURCES_HOST: ${{ runner.temp }}/sources
         run: |
           mkdir -p "$SPECLOOM_WORKSPACE_HOST" "$SPECLOOM_SOURCES_HOST"
-          printf 'ANTHROPIC_API_KEY=%s\nOPENAI_API_KEY=%s\nRAILWAY_TOKEN=%s\n' "$ANTHROPIC_API_KEY" "$OPENAI_API_KEY" "$RAILWAY_TOKEN" > .env
+          printf 'ANTHROPIC_API_KEY=%s\nOPENAI_API_KEY=%s\nRAILWAY_TOKEN=%s\nSPECLOOM_AUTH=none\nSPECLOOM_ALLOW_NO_AUTH=1\n' "$ANTHROPIC_API_KEY" "$OPENAI_API_KEY" "$RAILWAY_TOKEN" > .env
           docker compose up -d --build --wait db api worker
       - run: pip install httpx pyyaml
       - name: Run the benchmark

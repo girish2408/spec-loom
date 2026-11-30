@@ -1,0 +1,15 @@
+id: serverless-azure
+name: Azure Functions (serverless)
+description: Azure Functions (Flex Consumption) with managed identity, Cosmos DB or PostgreSQL, Key Vault, OpenTofu or Bicep.
+provider: azure
+default_region: uaenorth
+credentials: [AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID]
+cli: az
+deploy: |
+  OpenTofu (or Bicep) in infra/serverless-azure/: a Function App on the Flex Consumption plan with VNet integration,
+  a system-assigned managed identity (no connection strings with keys — identity-based connections), Cosmos DB
+  (serverless) or Azure Database for PostgreSQL flexible server, Key Vault references, Application Insights,
+  API Management or Front Door with WAF for public APIs. Deploy through slots or the Flex rolling update.
+  Write deploy/outputs.json with api_url and the function app name.
+verify: "az functionapp list -g {slug}-{env} --query 'length(@)'"
+state_backend: OpenTofu state in an Azure Storage account backend (azurerm) with state locking; never locally.

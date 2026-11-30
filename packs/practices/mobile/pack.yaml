@@ -1,0 +1,89 @@
+id: mobile
+name: Mobile best practices
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 120
+standards:
+  - { id: owasp-masvs, version: "2.1.0 (L1; L2 for finance, health, government)" }
+  - { id: apple-hig, version: "current" }
+  - { id: material-3, version: "M3" }
+  - { id: wcag, version: "2.2 AA (as applied to native apps)" }
+applies_to:
+  layers: [mobile]
+  tasks: [T04, T10, build, T16, T18]
+rules:
+  # security (MASVS)
+  - id: MOB-SEC-01
+    title: Secrets and tokens are kept in Keychain / Keystore (secure storage), never in plain preferences
+    check: { kind: contains, paths: ["*.swift", "*.kt", "*.dart", "*.ts", "*.tsx", "*.cs", "package.json", "pubspec.yaml"], pattern: "(?i)(Keychain|EncryptedSharedPreferences|KeyStore|flutter_secure_storage|expo-secure-store|react-native-keychain|SecureStorage)" }
+  - id: MOB-SEC-02
+    title: No tokens or passwords in UserDefaults / SharedPreferences / AsyncStorage
+    check: { kind: absent, paths: ["*.swift", "*.kt", "*.dart", "*.ts", "*.tsx"], pattern: "(?i)(UserDefaults|SharedPreferences|AsyncStorage|getSharedPreferences)[^\\n]*(token|password|secret|jwt)" }
+  - id: MOB-SEC-03
+    title: No API keys or secrets in the app bundle
+    check: { kind: absent, paths: ["*.swift", "*.kt", "*.dart", "*.ts", "*.tsx", "*.plist", "*.xml", "*.json"], pattern: "(?i)(sk_live_|AKIA[0-9A-Z]{16}|-----BEGIN (RSA )?PRIVATE KEY|\"(client_secret|api_secret)\"\\s*:\\s*\"[^\"]{8,})" }
+  - id: MOB-SEC-04
+    title: Certificate pinning (or a documented exception) for the product's own API
+    check: { kind: contains, paths: ["*.swift", "*.kt", "*.dart", "*.ts", "*.xml", "*.json", "docs/spec/threat-model.md"], pattern: "(?i)(pin-set|CertificatePinner|pinnedCertificates|TrustKit|ssl_pinning|certificate pinning)" }
+  - id: MOB-SEC-05
+    title: Cleartext traffic is disabled (ATS on, no usesCleartextTraffic)
+    check: { kind: absent, paths: ["*.plist", "AndroidManifest.xml", "*.xml"], pattern: "(NSAllowsArbitraryLoads</key>\\s*<true|usesCleartextTraffic=\"true\"|cleartextTrafficPermitted=\"true\")" }
+  - id: MOB-SEC-06
+    title: Root / jailbreak and tamper detection for MASVS-RESILIENCE apps
+    when: { options: [payments, pii] }
+    check: { kind: contains, paths: ["*.swift", "*.kt", "*.dart", "*.ts", "package.json", "pubspec.yaml"], pattern: "(?i)(Play ?Integrity|App ?Attest|DeviceCheck|jailbreak|rootbeer|freerasp|jail-monkey)" }
+  - id: MOB-SEC-07
+    title: Static mobile security scan (MobSF) runs in CI
+    severity: recommended
+    check: { kind: contains, paths: [".github/workflows/*.yml", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml"], pattern: "(?i)mobsf" }
+  # accessibility + design
+  - id: MOB-A11Y-01
+    title: Controls have accessibility labels (VoiceOver / TalkBack)
+    check: { kind: contains, paths: ["*.swift", "*.kt", "*.dart", "*.tsx", "*.xaml"], pattern: "(accessibilityLabel|contentDescription|Semantics\\(|AutomationProperties|semantics \\{)" }
+  - id: MOB-A11Y-02
+    title: Text scales with Dynamic Type / font scale (no fixed sizes that block it)
+    severity: recommended
+    check: { kind: absent, paths: ["*.tsx"], pattern: "allowFontScaling=\\{false\\}" }
+  - id: MOB-UX-01
+    title: Platform guidelines named in the UX spec (Human Interface Guidelines and Material 3)
+    check: { kind: contains, paths: ["docs/spec/ux.md"], pattern: "(?i)(Human Interface Guidelines|HIG).{0,200}(Material( Design)? 3|M3)|(Material( Design)? 3|M3).{0,200}(Human Interface Guidelines|HIG)" }
+  # offline, background, push, links
+  - id: MOB-OFF-01
+    title: Offline-first sync with conflict handling is designed
+    when: { options: [offline] }
+    check: { kind: contains, paths: ["docs/spec/architecture.md", "docs/spec/adr/*.md"], pattern: "(?i)(conflict resolution|last-write-wins|CRDT|sync queue|offline-first)" }
+  - id: MOB-LINK-01
+    title: Deep / universal links verified (apple-app-site-association, assetlinks.json)
+    severity: recommended
+    check: { kind: exists, paths: ["*/apple-app-site-association", "*/.well-known/apple-app-site-association", "*/assetlinks.json", "*/.well-known/assetlinks.json"] }
+  - id: MOB-PUSH-01
+    title: Push notifications ask for permission in context and handle denial
+    severity: recommended
+    check: { kind: contains, paths: ["*.swift", "*.kt", "*.dart", "*.ts", "*.tsx"], pattern: "(?i)(requestAuthorization|POST_NOTIFICATIONS|requestPermissionsAsync|requestPermission\\()" }
+  # release pipeline
+  - id: MOB-REL-01
+    title: Fastlane (or EAS) automates build, signing and store upload
+    check: { kind: exists, paths: ["fastlane/Fastfile", "*/fastlane/Fastfile", "*/*/fastlane/Fastfile", "eas.json", "*/eas.json", "*/*/eas.json"] }
+  - id: MOB-REL-02
+    title: Signing uses CI secrets or match, never certificates committed to git
+    check: { kind: absent, paths: ["*.p12", "*.jks", "*.keystore", "*.mobileprovision"], pattern: "." }
+  - id: MOB-REL-03
+    title: Releases go to TestFlight / Play internal testing first, then a staged rollout
+    check: { kind: contains, paths: ["fastlane/Fastfile", "*/fastlane/Fastfile", "*/*/fastlane/Fastfile", "eas.json", "*/eas.json", "*/*/eas.json", "docs/spec/runbook.md"], pattern: "(?i)(testflight|pilot|track:\\s*['\"]?internal|rollout|staged)" }
+  - id: MOB-REL-04
+    title: Over-the-air update policy written (what may ship OTA vs through the store)
+    severity: recommended
+    check: { kind: contains, paths: ["docs/spec/runbook.md", "docs/spec/release-notes.md", "docs/spec/adr/*.md"], pattern: "(?i)(over-the-air|OTA|expo-updates|codepush|shorebird)" }
+  # quality
+  - id: MOB-MON-01
+    title: Crash and performance monitoring (Crashlytics or Sentry)
+    check: { kind: contains, paths: ["package.json", "*/package.json", "*/*/package.json", "pubspec.yaml", "*/pubspec.yaml", "Podfile", "Package.swift", "build.gradle*", "*/build.gradle*", "*/*/build.gradle*", "*.csproj"], pattern: "(?i)(crashlytics|sentry)" }
+  - id: MOB-PERF-01
+    title: Startup-time and app-size budgets stated
+    check: { kind: contains, paths: ["docs/spec/nfr.md"], pattern: "(?i)(cold start|startup).{0,80}\\d.{0,200}(app size|download size|MB)|(app size|download size).{0,80}\\d.{0,200}(cold start|startup)" }
+  - id: MOB-TEST-01
+    title: Maestro flows (or XCUITest / Espresso) cover the user stories
+    check: { kind: exists, paths: ["*/.maestro/*.yaml", ".maestro/*.yaml", "*UITests.swift", "*/androidTest/*"] }
+  - id: MOB-TEST-02
+    title: Device and OS-version matrix declared
+    check: { kind: contains, paths: ["docs/spec/test-plan.md"], pattern: "(?i)(iOS \\d+|Android \\d+|API level \\d+)" }

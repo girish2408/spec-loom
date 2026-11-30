@@ -1,0 +1,25 @@
+id: php
+name: PHP
+files: [composer.json]
+runtime: { eol: php, default: "8.4", detect: ["composer.json:require.php", "Dockerfile:FROM php"] }
+formatter: PHP-CS-Fixer (PER Coding Style) or Laravel Pint
+linter: PHP_CodeSniffer
+type_checker: PHPStan level max (Larastan for Laravel)
+unit: PHPUnit (or Pest)
+coverage: PHPUnit with PCOV
+sast: { semgrep: [p/php, p/owasp-top-ten], extra: psalm --taint-analysis }
+dependency_audit: composer audit
+lockfile: composer.lock
+layout: "PSR-4 autoloading: src/ (or app/ for Laravel) by domain; tests/Unit and tests/Feature"
+naming: "PascalCase classes; camelCase methods and properties; UPPER_SNAKE constants; PSR-12/PER style"
+commands:
+  format_check: vendor/bin/php-cs-fixer fix --dry-run --diff
+  lint: vendor/bin/phpcs
+  typecheck: vendor/bin/phpstan analyse --no-progress
+  test: vendor/bin/phpunit --coverage-text
+  audit: composer audit
+configs: [composer.json, phpstan.neon]
+idioms:
+  - declare(strict_types=1) in every file; typed properties, parameters and returns.
+  - Readonly classes / properties for value objects; enums instead of class constants.
+  - Prepared statements or the ORM only; never build SQL with strings.

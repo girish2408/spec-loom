@@ -771,6 +771,7 @@ def compile_graph(
     else:
         nodes = _graph_adopt(intake, stack, org, env)
     external_waits(nodes, intake)
+    practice_gates(nodes, intake)
     human_lanes(nodes, intake)
     platform_templates(nodes, org, intake.deploy_target)
     apply_playbooks(nodes, org, {"product": intake.name, "change_id": change_id, "cloud": env["cloud"]["name"],
@@ -807,6 +808,23 @@ def external_waits(nodes: list[NodeSpec], intake: Intake) -> None:
         target.depends_on = [*target.depends_on, *keys]
 
 
+def practice_gates(nodes: list[NodeSpec], intake: Intake) -> None:
+    """Best practices are enforced, not suggested (practices.md): before the release point, the end-of-life check
+    and the practice-conformance gate run on the built product; failures go back to the build tasks."""
+    # before the human approval when there is one, so the approver sees the score
+    target = next((n for p in ("a.release", "a.merge", "g.merge", "g.pr") for n in nodes if n.key == p), None)
+    if target is None:
+        return
+    code = [n.key for n in nodes if n.handler == "agent" and n.params.get("playbook") == "build"] or \
+           [n.key for n in nodes if n.handler == "agent" and n.lane not in ("business", "governance", "quality")]
+    deps = [d for d in target.depends_on if not d.startswith(("a.", "x."))] or list(target.depends_on)
+    nodes.append(_gate("g.eol", "No runtime or framework past end of life", target.wave, deps, "eol",
+                       fix_targets=code, max_loops=FIX_LOOPS))
+    nodes.append(_gate("g.practices", "Best-practice conformance (score + required rules)", target.wave,
+                       [*deps, "g.eol"], "practices", fix_targets=code, max_loops=FIX_LOOPS))
+    target.depends_on = [*target.depends_on, "g.eol", "g.practices"]
+
+
 def human_lanes(nodes: list[NodeSpec], intake: Intake) -> None:
     """Hybrid delivery: build tasks in these lanes are done by people. They wait (no agent, no slot) until the
     assignee marks them done; the same gates (tests, review, security) then check their work."""
@@ -821,8 +839,9 @@ def human_lanes(nodes: list[NodeSpec], intake: Intake) -> None:
             node.title = f"👤 {node.title}"[:220]
 
 
-CI_TEMPLATES = {"azure": ("azure-pipelines.yml", "ci-azure-pipelines.yml"), "gitlab": (".gitlab-ci.yml", "ci-gitlab.yml")}
-KUBERNETES_TARGETS = {"aks", "eks"}
+CI_TEMPLATES = {"azure": ("azure-pipelines.yml", "ci-azure-pipelines.yml"), "gitlab": (".gitlab-ci.yml", "ci-gitlab.yml"),
+                "jenkins": ("Jenkinsfile", "ci-jenkins.groovy"), "bitbucket": ("bitbucket-pipelines.yml", "ci-bitbucket.yml")}
+KUBERNETES_TARGETS = {"aks", "eks", "gke", "openshift"}
 
 
 def platform_templates(nodes: list[NodeSpec], org: dict[str, Any], deploy_target: str) -> None:

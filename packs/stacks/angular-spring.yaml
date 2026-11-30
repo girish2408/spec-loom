@@ -1,0 +1,71 @@
+# Angular (standalone) + Spring Boot — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: angular-spring
+name: Angular (standalone) + Spring Boot
+tier: community
+kind: web
+description: Angular 21 with standalone components and signals, Spring Boot 4.1 API on Java 21, PostgreSQL.
+layers:
+  web:
+    framework: Angular 21 (standalone, signals)
+  backend:
+    framework: Spring Boot 4.1
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  web:
+    language: typescript
+    version: '22'
+    framework: Angular 21 (standalone, signals)
+    integration: Jest + Angular Testing Library
+    e2e: Playwright (+ axe, screenshots)
+    build: ng build --configuration production
+    container: nginx-unprivileged serving the static build
+    architecture:
+      tool: dependency-cruiser
+      config: apps/web/.dependency-cruiser.cjs
+    frameworks:
+      angular: '21'
+  backend:
+    language: java
+    version: '21'
+    framework: Spring Boot 4.1
+    frameworks:
+      spring-boot: '4.1'
+    integration: Spring Boot Test + Testcontainers
+    e2e: Playwright against the running stack
+    build: mvn -B verify
+    container: eclipse-temurin:21-jre, non-root
+    architecture:
+      tool: ArchUnit
+      config: services/api/src/test/java/**/ArchitectureTest.java
+lanes:
+  web:
+    owns:
+    - apps/web/**
+    lint: npm --prefix apps/web run lint
+    test: npm --prefix apps/web test
+  backend:
+    owns:
+    - services/api/**
+    lint: cd services/api && mvn -q checkstyle:check pmd:check
+    test: cd services/api && mvn -q verify
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

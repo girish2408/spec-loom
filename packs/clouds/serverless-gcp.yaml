@@ -1,0 +1,14 @@
+id: serverless-gcp
+name: Google Cloud Run functions (serverless)
+description: Cloud Run functions behind API Gateway, Firestore or Cloud SQL, Secret Manager, OpenTofu.
+provider: gcp
+default_region: me-central1
+credentials: [GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT]
+cli: gcloud
+deploy: |
+  OpenTofu in infra/serverless-gcp/: one Cloud Run function per use case with its own service account, API Gateway
+  (or a load balancer with Cloud Armor) in front, Firestore (native mode, PITR) or Cloud SQL for PostgreSQL with
+  private IP, Secret Manager, Cloud Logging/Trace via OpenTelemetry. Roll out new revisions with traffic splitting.
+  Write deploy/outputs.json with api_url and the function names.
+verify: "gcloud functions list --regions {region} --format='value(name)' | grep -c {slug}"
+state_backend: OpenTofu state in a GCS backend with object versioning; never locally.

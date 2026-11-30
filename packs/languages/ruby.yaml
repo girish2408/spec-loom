@@ -1,0 +1,24 @@
+id: ruby
+name: Ruby
+files: [Gemfile]
+runtime: { eol: ruby, default: "3.4", detect: [".ruby-version", "Gemfile:ruby", "Dockerfile:FROM ruby"] }
+formatter: rubocop -a (layout cops) or standardrb
+linter: rubocop (+ rubocop-rails, rubocop-rspec)
+type_checker: Sorbet (srb tc) or RBS + Steep for typed code
+unit: RSpec (or Minitest)
+coverage: SimpleCov
+sast: { semgrep: [p/ruby, p/owasp-top-ten], extra: brakeman (Rails) }
+dependency_audit: bundler-audit
+lockfile: Gemfile.lock
+layout: "Rails conventions (app/models, app/controllers, app/services); lib/ for non-Rails code; spec/ mirrors app/"
+naming: "snake_case methods, variables and files; CamelCase classes and modules; SCREAMING_SNAKE constants; predicates end in ?"
+commands:
+  format_check: bundle exec rubocop --format simple --fail-level convention
+  lint: bundle exec rubocop
+  typecheck: bundle exec srb tc
+  test: bundle exec rspec
+  audit: bundle exec bundler-audit check --update
+configs: [Gemfile, .rubocop.yml]
+idioms:
+  - frozen_string_literal magic comment; service objects for business logic, thin controllers and models.
+  - Strong parameters; never interpolate input into SQL or shell commands.

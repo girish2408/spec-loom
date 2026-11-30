@@ -5,7 +5,7 @@ role: ux-designer
 reads: [docs/spec/ux.md, docs/spec/intake.md]
 done_when:
   - design-tokens.json has colour, typography, spacing, radius, shadow and motion tokens, with light and dark values for colours.
-  - Text and background colour pairs meet WCAG 2.1 AA contrast (4.5:1 body, 3:1 large text).
+  - Text and background colour pairs meet WCAG 2.2 AA contrast (4.5:1 body, 3:1 large text and UI components); interactive targets are at least 24×24 px (2.5.8); focus indicators stay visible (2.4.11).
   - A `components` list names every reusable component from ux.md with its variants and states.
   - Token names are platform-neutral so web and mobile both consume the same file.
 exit_verification:

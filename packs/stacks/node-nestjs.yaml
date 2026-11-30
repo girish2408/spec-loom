@@ -1,4 +1,6 @@
 id: node-nestjs
+tier: certified
+kind: fullstack
 name: Node.js + NestJS
 description: NestJS on Node 22 (LTS) with TypeScript end to end, Next.js web, PostgreSQL.
 layers:
@@ -15,3 +17,30 @@ lanes:
   android: { owns: ["apps/mobile/android/**"], test: "npm --prefix apps/mobile test" }
   infra: { owns: ["infra/**", "deploy/helm/**", "docker-compose.yml", ".github/**", "azure-pipelines.yml", ".gitlab-ci.yml"], test: "docker compose config -q" }
   docs: { owns: ["docs/**", "README.md"] }
+toolchain:
+  backend:
+    language: typescript
+    version: "22"
+    framework: NestJS 11
+    integration: Jest + Supertest + Testcontainers (PostgreSQL)
+    e2e: Playwright against the running stack (tests/e2e)
+    build: nest build
+    container: node:22-alpine build → distroless nodejs22 runtime, non-root, read-only filesystem
+    architecture: { tool: dependency-cruiser, config: services/api/.dependency-cruiser.cjs }
+  web:
+    language: typescript
+    version: "22"
+    framework: Next.js
+    integration: Vitest + Testing Library + MSW
+    e2e: Playwright (+ axe, screenshots)
+    build: next build
+    container: node:22-alpine, non-root (standalone output)
+    architecture: { tool: dependency-cruiser, config: apps/web/.dependency-cruiser.cjs }
+  mobile:
+    language: typescript
+    version: "22"
+    framework: React Native + Expo
+    integration: Jest + React Native Testing Library
+    e2e: Maestro flows
+    build: eas build
+    container: "n/a: mobile apps ship through the app stores (EAS Submit)"

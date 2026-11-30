@@ -1,0 +1,91 @@
+id: devops
+name: DevOps and delivery
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 90
+standards:
+  - { id: slsa, version: "v1 (Build L2+)" }
+  - { id: conventional-commits, version: "1.0.0" }
+  - { id: semver, version: "2.0.0" }
+  - { id: openfeature, version: "0.8" }
+  - { id: nist-ssdf, version: "SP 800-218" }
+applies_to:
+  tasks: [T11, T17, T18, T19, build]
+rules:
+  # flow
+  - id: OPS-FLOW-01
+    title: Branching strategy written (trunk-based by default)
+    check: { kind: contains, paths: ["CONTRIBUTING.md", "docs/spec/runbook.md", "docs/*.md"], pattern: "(?i)(trunk-based|trunk based|short-lived branches|gitflow)" }
+  - id: OPS-FLOW-02
+    title: Conventional commits enforced (commitlint or equivalent)
+    check: { kind: exists, paths: ["commitlint.config.*", ".commitlintrc*", "*/commitlint.config.*", ".github/workflows/*commit*.yml", "cog.toml", ".cz.toml"] }
+  - id: OPS-FLOW-03
+    title: Automated SemVer releases and changelog (release-please, semantic-release, changesets, cocogitto)
+    check: { kind: exists, paths: ["release-please-config.json", ".release-please-manifest.json", ".releaserc*", "release.config.*", ".changeset/config.json", "cog.toml", "CHANGELOG.md"] }
+  # supply chain
+  - id: OPS-SC-01
+    title: Third-party CI actions pinned to a commit SHA
+    check: { kind: absent, paths: [".github/workflows/*.yml", ".github/workflows/*.yaml"], pattern: "uses:\\s*(?!actions/|github/|\\./)[\\w.-]+/[\\w./-]+@(?![0-9a-f]{40})" }
+  - id: OPS-SC-02
+    title: Base images pinned by digest or exact version (no :latest)
+    check: { kind: absent, paths: ["Dockerfile", "*.Dockerfile", "*/Dockerfile", "docker-compose.yml", "compose.yaml"], pattern: "(?im)(^\\s*FROM\\s+|image:\\s*['\"]?)[\\w./-]+:latest\\b" }
+  - id: OPS-SC-03
+    title: Release images are signed (cosign) with SLSA provenance
+    check: { kind: contains, paths: [".github/workflows/*.yml", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml"], pattern: "(?i)(cosign sign|attest-build-provenance|slsa-github-generator|slsa-framework)" }
+  - id: OPS-SC-04
+    title: An SBOM is produced for every release
+    check: { kind: contains, paths: [".github/workflows/*.yml", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml"], pattern: "(?i)(syft|cyclonedx|sbom)" }
+  - id: OPS-SC-05
+    title: Dependency updates automated (Dependabot or Renovate)
+    check: { kind: exists, paths: [".github/dependabot.yml", "renovate.json", ".renovaterc*", ".github/renovate.json"] }
+  # identity in pipelines
+  - id: OPS-ID-01
+    title: Pipelines reach the cloud with OIDC federation, not stored keys
+    when: { deploy: [aws, azure, gcp, aks, eks, gke, cloudrun, aca, serverless-aws, serverless-azure, serverless-gcp] }
+    check: { kind: contains, paths: [".github/workflows/*.yml", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml"], pattern: "(?i)(id-token:\\s*write|role-to-assume|workload_identity_provider|azure/login@[^\\n]*\\n[^\\n]*client-id|federated|oidc)" }
+  - id: OPS-ID-02
+    title: No long-lived cloud keys referenced in pipelines
+    check: { kind: absent, paths: [".github/workflows/*.yml", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml"], pattern: "(AWS_SECRET_ACCESS_KEY|AZURE_CLIENT_SECRET|GOOGLE_CREDENTIALS|GCP_SA_KEY)" }
+  # progressive delivery
+  - id: OPS-DEL-01
+    title: Blue-green or canary rollout with automatic rollback on failed health checks
+    when: { deploy: [aws, azure, gcp, aks, eks, gke, cloudrun, aca, openshift] }
+    check: { kind: contains, paths: ["infra/*", "deploy/*", ".github/workflows/*.yml", "docs/spec/runbook.md"], pattern: "(?i)(canary|blue[-/ ]green|argo rollouts|flagger|traffic.?split|revision.?traffic|deployment_config_name|rollback)" }
+  - id: OPS-DEL-02
+    title: Feature flags through OpenFeature
+    when: { options: [feature-flags] }
+    check: { kind: contains, paths: ["package.json", "*/package.json", "*/*/package.json", "pyproject.toml", "*/pyproject.toml", "pom.xml", "*/pom.xml", "*.csproj", "go.mod", "*/go.mod"], pattern: "(?i)openfeature" }
+  - id: OPS-GITOPS-01
+    title: GitOps (Argo CD or Flux) manifests for Kubernetes targets
+    when: { options: [gitops] }
+    check: { kind: contains, paths: ["deploy/*", "gitops/*", "clusters/*"], pattern: "(argoproj\\.io|fluxcd\\.io)" }
+  # policy as code
+  - id: OPS-POL-01
+    title: Infrastructure code passes the IaC policy gate
+    gate: g.infra_policy
+    check: { kind: gate, gate: g.infra_policy }
+  - id: OPS-POL-02
+    title: OPA/Conftest (or Checkov custom) policies kept in the repo for IaC
+    severity: recommended
+    check: { kind: exists, paths: ["policy/*.rego", "policies/*.rego", "*/policy/*.rego", ".checkov.yaml", ".checkov.yml"] }
+  - id: OPS-POL-03
+    title: Cluster admission policies (Kyverno or Gatekeeper) for Kubernetes targets
+    when: { deploy: [aks, eks, gke, openshift] }
+    severity: recommended
+    check: { kind: contains, paths: ["deploy/*", "infra/*", "policy/*"], pattern: "(kyverno\\.io|gatekeeper|constraints\\.gatekeeper\\.sh)" }
+  # containers
+  - id: OPS-CTR-01
+    title: Containers run as a non-root user
+    check: { kind: contains, paths: ["Dockerfile", "*.Dockerfile", "*/Dockerfile", "*/*/Dockerfile"], pattern: "(?im)^\\s*USER\\s+(?!root\\b|0\\b)\\S+" }
+  - id: OPS-CTR-02
+    title: Minimal or distroless runtime images
+    severity: recommended
+    check: { kind: contains, paths: ["Dockerfile", "*.Dockerfile", "*/Dockerfile", "*/*/Dockerfile"], pattern: "(?i)(distroless|chiseled|-slim|alpine|ubi-minimal|scratch|wolfi|chainguard)" }
+  - id: OPS-CTR-03
+    title: Health and readiness probes, resource limits, read-only root filesystem (Kubernetes manifests / Helm)
+    when: { deploy: [aks, eks, gke, openshift] }
+    check: { kind: contains, paths: ["deploy/*", "infra/*", "charts/*"], pattern: "(?s)readinessProbe.*resources|resources.*readinessProbe" }
+  - id: OPS-CTR-04
+    title: Dockerfiles pass hadolint
+    gate: g.security
+    check: { kind: gate, gate: g.security }

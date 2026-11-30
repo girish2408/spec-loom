@@ -1,0 +1,106 @@
+id: web
+name: Web best practices
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 120
+standards:
+  - { id: wcag, version: "2.2 AA" }
+  - { id: core-web-vitals, version: "LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1 (p75)" }
+  - { id: owasp-asvs, version: "5.0.0 (V3 web frontend)" }
+applies_to:
+  layers: [web]
+  tasks: [T04, T10, build, T16]
+rules:
+  # performance
+  - id: WEB-PERF-01
+    title: Lighthouse CI budgets for Core Web Vitals in the repo
+    check: { kind: contains, paths: ["lighthouserc.json", "lighthouserc.js", "lighthouserc.cjs", ".lighthouserc.json", "*/lighthouserc.json", "*/*/lighthouserc.json", "*/*/lighthouserc.cjs"], pattern: "(?i)(largest-contentful-paint|cumulative-layout-shift|total-blocking-time|interaction)" }
+  - id: WEB-PERF-02
+    title: Lighthouse CI passes the budgets
+    check: { kind: command, run: "cd apps/web && npx --no-install lhci autorun" }
+  - id: WEB-PERF-03
+    title: Bundle-size budget enforced (size-limit or bundlesize)
+    check: { kind: contains, paths: ["package.json", "*/*/package.json", ".size-limit.json", "*/*/.size-limit.json", ".size-limit.cjs", "*/*/.size-limit.cjs"], pattern: "(?i)(size-limit|bundlesize|\"budgets\")" }
+  - id: WEB-PERF-04
+    title: Images are sized and lazy-loaded (no unsized <img>)
+    severity: recommended
+    check: { kind: absent, paths: ["*.tsx", "*.jsx", "*.vue", "*.html", "*.component.html"], pattern: "<img(?![^>]*\\b(width|loading)=)[^>]*>" }
+  # accessibility
+  - id: WEB-A11Y-01
+    title: axe accessibility checks run in the end-to-end tests
+    check: { kind: contains, paths: ["*.spec.ts", "*.test.ts", "*.e2e.ts", "*.spec.js"], pattern: "@axe-core/(playwright|webdriverio|react)|axe-playwright|checkA11y|AxeBuilder" }
+  - id: WEB-A11Y-02
+    title: axe checks target WCAG 2.2 AA tags
+    check: { kind: contains, paths: ["*.spec.ts", "*.test.ts", "*.e2e.ts"], pattern: "wcag22aa" }
+  - id: WEB-A11Y-03
+    title: Pa11y CI configured for the key pages
+    check: { kind: exists, paths: [".pa11yci", ".pa11yci.json", "*/*/.pa11yci", "*/*/.pa11yci.json"] }
+  - id: WEB-A11Y-04
+    title: Every image has alt text
+    check: { kind: absent, paths: ["*.tsx", "*.jsx", "*.vue", "*.html", "*.component.html"], pattern: "<img(?![^>]*\\balt=)[^>]*>" }
+  - id: WEB-A11Y-05
+    title: Interactive elements are buttons or links, not clickable divs
+    severity: recommended
+    check: { kind: absent, paths: ["*.tsx", "*.jsx", "*.vue", "*.html"], pattern: "<(div|span)[^>]*\\bonClick=" }
+  - id: WEB-A11Y-06
+    title: The document declares its language
+    check: { kind: contains, paths: ["*.tsx", "*.html", "*.cshtml", "*.vue"], pattern: "<html[^>]*\\blang=" }
+  # security
+  - id: WEB-SEC-01
+    title: Content-Security-Policy is set (no unsafe-inline scripts)
+    check: { kind: contains, paths: ["*.ts", "*.js", "*.mjs", "*.conf", "*.json", "*.cs", "*.java", "*.py", "*.yaml"], pattern: "Content-Security-Policy" }
+  - id: WEB-SEC-02
+    title: No 'unsafe-inline' or 'unsafe-eval' in script-src
+    check: { kind: absent, paths: ["*.ts", "*.js", "*.mjs", "*.conf", "*.json", "*.cs", "*.java", "*.py"], pattern: "script-src[^;\"']*'unsafe-(inline|eval)'" }
+  - id: WEB-SEC-03
+    title: Trusted Types required for DOM sinks
+    severity: recommended
+    check: { kind: contains, paths: ["*.ts", "*.js", "*.mjs", "*.conf", "*.json"], pattern: "require-trusted-types-for" }
+  - id: WEB-SEC-04
+    title: Security headers (HSTS, X-Content-Type-Options, Referrer-Policy, frame-ancestors) are set
+    check: { kind: contains, paths: ["*.ts", "*.js", "*.mjs", "*.conf", "*.json", "*.cs", "*.java", "*.py"], pattern: "(?i)(Strict-Transport-Security|helmet\\()" }
+  - id: WEB-SEC-05
+    title: No raw HTML injection (dangerouslySetInnerHTML / v-html / innerHTML) without sanitizing
+    check: { kind: absent, paths: ["*.tsx", "*.jsx", "*.vue", "*.ts", "*.js"], pattern: "(dangerouslySetInnerHTML|v-html=|\\.innerHTML\\s*=)(?![^\\n]*(DOMPurify|sanitize))" }
+  - id: WEB-SEC-06
+    title: Tokens are not kept in localStorage
+    check: { kind: absent, paths: ["*.ts", "*.tsx", "*.js", "*.jsx", "*.vue"], pattern: "localStorage\\.setItem\\([^)]*(token|jwt|session)" }
+  # design system, i18n, responsive
+  - id: WEB-UI-01
+    title: Design tokens drive colours, spacing and type (no hard-coded hex in components)
+    check: { kind: exists, paths: ["docs/spec/contracts/design-tokens.json"] }
+  - id: WEB-UI-02
+    title: Dark mode supported (prefers-color-scheme or theme toggle)
+    severity: recommended
+    check: { kind: contains, paths: ["*.css", "*.scss", "*.ts", "*.tsx", "tailwind.config.*"], pattern: "(prefers-color-scheme|darkMode|data-theme)" }
+  - id: WEB-UI-03
+    title: Responsive breakpoints defined
+    check: { kind: contains, paths: ["*.css", "*.scss", "tailwind.config.*", "*.tsx", "*.vue"], pattern: "(@media[^{]*(min|max)-width|\\b(sm|md|lg):|screens\\s*:)" }
+  - id: WEB-I18N-01
+    title: User-facing text comes from translation files
+    check: { kind: exists, paths: ["*/locales/*/*.json", "*/locales/*.json", "*/messages/*.json", "*/i18n/*.json", "*/src/locale/*.xlf", "*/Resources/*.resx"] }
+  - id: WEB-I18N-02
+    title: Right-to-left locales set dir and use logical CSS properties
+    when: { options: [rtl] }
+    check: { kind: contains, paths: ["*.tsx", "*.ts", "*.vue", "*.html", "*.css"], pattern: "(dir=|margin-inline|padding-inline|inset-inline)" }
+  # public apps
+  - id: WEB-SEO-01
+    title: Public pages have title, description, canonical and Open Graph tags
+    when: { options: [public] }
+    check: { kind: contains, paths: ["*.tsx", "*.ts", "*.html", "*.vue"], pattern: "(og:title|openGraph|rel=\"canonical\"|canonical:)" }
+  - id: WEB-SEO-02
+    title: robots.txt and a sitemap
+    when: { options: [public] }
+    check: { kind: exists, paths: ["*/public/robots.txt", "*/static/robots.txt", "*/app/robots.ts", "*/src/app/robots.ts"] }
+  - id: WEB-PWA-01
+    title: Web app manifest and a service worker for offline use
+    when: { options: [pwa] }
+    check: { kind: exists, paths: ["*/manifest.webmanifest", "*/manifest.json", "*/app/manifest.ts", "*/src/app/manifest.ts"] }
+  # state + testing
+  - id: WEB-STATE-01
+    title: Server data goes through one data-fetching layer with caching (TanStack Query, RTK Query, SWR, Angular resources or server components)
+    severity: recommended
+    check: { kind: contains, paths: ["package.json", "*/*/package.json"], pattern: "(@tanstack/(react|vue|angular)-query|@reduxjs/toolkit|\"swr\"|\"next\"|@ngrx|pinia)" }
+  - id: WEB-VIS-01
+    title: Visual regression tests with Playwright screenshots
+    check: { kind: contains, paths: ["*.spec.ts", "*.e2e.ts"], pattern: "toHaveScreenshot\\(" }

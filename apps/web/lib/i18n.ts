@@ -26,6 +26,8 @@ const AR: Record<string, string> = {
   "Change failure rate": "نسبة فشل التغييرات",
   "Time to restore (h)": "زمن الاستعادة (ساعة)",
   "Sign-off pack": "حزمة الاعتماد",
+  "Best practices": "أفضل الممارسات",
+  "Supported stacks": "التقنيات المدعومة",
   English: "English",
   العربية: "العربية",
 };

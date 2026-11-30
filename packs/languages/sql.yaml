@@ -1,0 +1,25 @@
+id: sql
+name: SQL (migrations and queries)
+files: ["*.sql", migrations/, db/migrate/]
+runtime: { eol: postgresql, default: "17", detect: ["docker-compose.yml:image postgres", "Dockerfile:FROM postgres"] }
+formatter: sqlfluff fix
+linter: sqlfluff lint (dialect per database) + squawk for PostgreSQL migration safety
+type_checker: "n/a: migrations are checked by applying them to a throwaway database in the integration tests"
+unit: migration up/down test against Testcontainers
+coverage: "n/a: covered through the calling language's integration tests"
+sast: { semgrep: [p/sql-injection], extra: "injection rules run on the calling language" }
+dependency_audit: "n/a: database engine version checked by the end-of-life gate"
+lockfile: "n/a"
+layout: "migrations/ (or the framework's folder) with timestamped, forward-only files; one change per migration"
+naming: "snake_case tables (plural) and columns; <table>_<column>_idx indexes; fk_<from>_<to> foreign keys"
+commands:
+  format_check: sqlfluff format --check .
+  lint: sqlfluff lint .
+  typecheck: "true"
+  test: "true"
+  audit: "true"
+configs: [.sqlfluff]
+idioms:
+  - Expand/contract for every breaking change; never drop or rename in the same release that stops using a column.
+  - Create indexes concurrently on large tables; set lock_timeout in migrations.
+  - Parameterized queries only.

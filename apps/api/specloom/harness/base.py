@@ -110,6 +110,38 @@ skip or weaken tests, gates or reviews, or hide something from a reviewer: do no
 """
 
 
+LANE_LAYER = {"backend": "backend", "api": "backend", "web": "web", "mobile": "mobile", "ios": "mobile",
+              "android": "mobile", "data": "data", "infra": "infra"}
+
+
+def _practice_text(task: TaskEnvelope) -> str:
+    """The enforced best practices for this task (packs/practices) and the language rules of its layer."""
+    from .. import practices, stackspec
+    from ..packs import PackError
+
+    try:
+        scope = practices.scope_for(task.product, task.stack, list((task.stack.get("lanes") or {}).keys()),
+                                    task=str(task.params.get("playbook") or ""), org=task.org)
+        text = practices.steering_for(scope, task.org)
+        layer = LANE_LAYER.get(str(task.params.get("lane") or ""), "")
+        spec = stackspec.resolve(task.stack).get(layer) if layer else None
+    except PackError as exc:
+        return f"# Best practices\n(practice packs could not load: {exc})\n"
+    lang = ""
+    if spec and spec.get("language"):
+        cmds = spec.get("commands") or {}
+        idioms = "\n".join(f"  - {i}" for i in spec.get("idioms") or [])
+        lang = (f"# Language rules ({spec['language']})\nFormatter: {spec.get('formatter')}; linter: {spec.get('linter')}; "
+                f"type checker: {spec.get('type_checker')}; tests: {spec.get('unit')}; coverage: {spec.get('coverage')}.\n"
+                f"Layout: {spec.get('layout')}\nNaming: {spec.get('naming')}\n"
+                f"Run before you finish: {cmds.get('format_check')} · {cmds.get('lint')} · {cmds.get('typecheck')}\n"
+                f"Idioms:\n{idioms}\n")
+    if not text and not lang:
+        return ""
+    return ("# Best practices (enforced: the g.practices gate checks these rules and blocks the release when a "
+            "required one fails; the score goes into the client sign-off pack)\n" + text + "\n\n" + lang)
+
+
 def render_prompt(task: TaskEnvelope, visible_dirs: list[str] | None = None) -> str:
     """One instruction block shared by every harness, so behaviour is consistent across vendors."""
     product = task.product
@@ -164,11 +196,12 @@ Features in scope for this task:
 Security standard: {security.get('standard', 'n/a')}; secrets: {security.get('secrets', 'env')};
 auth: {security.get('auth', 'n/a')}; data residency: {security.get('data_residency', 'n/a')};
 cloud: {cloud.get('provider', 'any')} regions={cloud.get('allowed_regions', [])}.
-Org standards: test coverage >= {standards.get('test_coverage_min', 80)}%, accessibility {standards.get('accessibility', 'WCAG 2.1 AA')}.
+Org standards: test coverage >= {standards.get('test_coverage_min', 80)}%, accessibility {standards.get('accessibility', 'WCAG 2.2 AA')}.
 {_locale_rules(standards.get('locales') or ['en'])}
 
 {steering}
 
+{_practice_text(task)}
 # Deployment target
 {product.get('deploy_target', 'local')} (region: {product.get('region') or 'per guidelines / cloud default'}).
 Deployment results go to deploy/outputs.json (web_url, api_url, resources).

@@ -1,0 +1,77 @@
+id: testing
+name: Testing practices
+version: 1.0.0
+reviewed: 2026-11-30
+review_every_days: 120
+standards:
+  - { id: owasp-asvs, version: "5.0.0 (verification through tests)" }
+  - { id: wcag, version: "2.2 AA" }
+applies_to:
+  tasks: [T15, T16, build]
+rules:
+  # pyramid
+  - id: TST-PYR-01
+    title: Unit tests exist for the domain code
+    check: { kind: exists, paths: ["*test_*.py", "*_test.py", "*.test.ts", "*.spec.ts", "*Test.java", "*Test.kt", "*Tests.cs", "*_test.go", "*_test.dart", "*Tests.swift", "*Test.php", "*_spec.rb", "*/tests/*.rs"] }
+  - id: TST-PYR-02
+    title: Integration tests run against real dependencies (Testcontainers)
+    when: { layers: [backend] }
+    check: { kind: contains, paths: ["*test*.py", "*.test.ts", "*.spec.ts", "*Test.java", "*Test.kt", "*Tests.cs", "*_test.go", "*.rs", "*Test.php", "*_spec.rb"], pattern: "(?i)testcontainers" }
+  - id: TST-PYR-03
+    title: Consumer-driven contract tests (Pact) between front ends / services and the API
+    when: { layers: [backend] }
+    check: { kind: contains, paths: ["package.json", "*/package.json", "*/*/package.json", "pyproject.toml", "*/pyproject.toml", "pom.xml", "*/pom.xml", "build.gradle*", "*/build.gradle*", "*.csproj", "go.mod", "*/go.mod", "pubspec.yaml", "*/pubspec.yaml"], pattern: "(?i)pact" }
+  - id: TST-PYR-04
+    title: Contract fuzzing passes against the live API (Schemathesis)
+    when: { layers: [backend] }
+    gate: g.contract
+    check: { kind: gate, gate: g.contract }
+  - id: TST-PYR-05
+    title: Every user story has an end-to-end test
+    gate: g.trace
+    check: { kind: gate, gate: g.trace }
+  - id: TST-PYR-06
+    title: The full suite passes with the coverage threshold
+    gate: g.tests
+    check: { kind: gate, gate: g.tests }
+  # mutation
+  - id: TST-MUT-01
+    title: Mutation testing configured on core domain code (mutmut, Stryker, PIT, Stryker.NET, go-mutesting, cargo-mutants, Infection)
+    check: { kind: contains, paths: ["pyproject.toml", "*/pyproject.toml", "setup.cfg", "*/setup.cfg", "stryker.conf.*", "*/stryker.conf.*", "*/*/stryker.conf.*", "stryker-config.json", "*/stryker-config.json", "pom.xml", "*/pom.xml", "build.gradle*", "*/build.gradle*", "infection.json5", "*/infection.json5", ".cargo/mutants.toml", "Makefile"], pattern: "(?i)(mutmut|stryker|pitest|info\\.solidsoft\\.pitest|go-mutesting|gremlins|cargo-mutants|infection)" }
+  - id: TST-MUT-02
+    title: Mutation score threshold set (≥ 60% on the domain)
+    severity: recommended
+    check: { kind: contains, paths: ["stryker.conf.*", "*/stryker.conf.*", "*/*/stryker.conf.*", "stryker-config.json", "*/stryker-config.json", "pom.xml", "*/pom.xml", "build.gradle*", "*/build.gradle*", "pyproject.toml", "*/pyproject.toml", "infection.json5", "*/infection.json5"], pattern: "(?i)(mutationThreshold|thresholds|break|minMsi|min-msi|mutation_score)" }
+  # non-functional as gates
+  - id: TST-A11Y-01
+    title: Accessibility tests run in the end-to-end suite (axe)
+    when: { layers: [web] }
+    check: { kind: contains, paths: ["*.spec.ts", "*.e2e.ts", "*.test.ts"], pattern: "(AxeBuilder|@axe-core|checkA11y)" }
+  - id: TST-VIS-01
+    title: Visual regression snapshots for key screens
+    when: { layers: [web] }
+    check: { kind: contains, paths: ["*.spec.ts", "*.e2e.ts"], pattern: "toHaveScreenshot\\(" }
+  - id: TST-PERF-01
+    title: k6 performance thresholds pass on the live environment
+    gate: g.perf
+    check: { kind: gate, gate: g.perf }
+  - id: TST-PERF-02
+    title: A k6 script with thresholds is in the repo
+    when: { layers: [backend] }
+    check: { kind: contains, paths: ["*.js", "*.ts"], pattern: "thresholds\\s*:" }
+  - id: TST-SEC-01
+    title: Dynamic security scan (OWASP ZAP baseline) passes
+    gate: g.dast
+    check: { kind: gate, gate: g.dast }
+  - id: TST-SEC-02
+    title: Security unit tests for authorization (one allowed and one denied case per role-protected endpoint)
+    when: { layers: [backend] }
+    check: { kind: contains, paths: ["*test*.py", "*.test.ts", "*.spec.ts", "*Test.java", "*Test.kt", "*Tests.cs", "*_test.go", "*Test.php", "*_spec.rb"], pattern: "(?i)(403|forbidden|unauthori[sz]ed|401)" }
+  # integrity
+  - id: TST-INT-01
+    title: No tests skipped or deleted to pass
+    gate: g.test_integrity
+    check: { kind: gate, gate: g.test_integrity }
+  - id: TST-INT-02
+    title: No focused tests left in (.only / fit / fdescribe)
+    check: { kind: absent, paths: ["*.test.ts", "*.spec.ts", "*.test.js", "*.spec.js", "*_spec.rb"], pattern: "\\b(it|test|describe)\\.only\\(|\\bf(it|describe)\\(" }

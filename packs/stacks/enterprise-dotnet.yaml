@@ -1,16 +1,52 @@
 id: enterprise-dotnet
+tier: certified
+kind: fullstack
 name: Enterprise .NET + Angular
-description: Common corporate standard — .NET 8 (LTS) Web API, Angular, SQL Server, native mobile. Terraform or Bicep; Helm on AKS.
+description: Common corporate standard — .NET 10 (LTS) Web API, Angular, SQL Server, native mobile. Terraform or Bicep; Helm on AKS.
 layers:
-  web: { framework: "Angular 18 + TypeScript", ui: "Angular Material", tests: "Jest + Playwright" }
+  web: { framework: "Angular 21 + TypeScript (standalone components)", ui: "Angular Material", tests: "Jest + Playwright" }
   mobile: { framework: "Swift/SwiftUI (iOS) + Kotlin/Compose (Android)", tests: "XCTest + Espresso" }
-  backend: { framework: ".NET 8 Web API (C#)", tests: "xUnit", orm: "EF Core" }
+  backend: { framework: ".NET 10 Web API (C#)", tests: "xUnit", orm: "EF Core" }
   data: { primary: "SQL Server 2022", cache: "Redis 7" }
   infra: { iac: "OpenTofu", local: "Docker Compose", ci: "GitHub Actions" }
 lanes:
-  backend: { owns: ["services/api/**"], test: "dotnet test services/api" }
-  web: { owns: ["apps/web/**"], test: "npm --prefix apps/web test" }
+  backend: { owns: ["services/api/**"], lint: "dotnet format services/api --verify-no-changes", test: "dotnet test services/api" }
+  web: { owns: ["apps/web/**"], lint: "npm --prefix apps/web run lint", test: "npm --prefix apps/web test" }
   ios: { owns: ["apps/ios/**"], test: "xcodebuild test" }
   android: { owns: ["apps/android/**"], test: "./apps/android/gradlew -p apps/android test" }
   infra: { owns: ["infra/**", "docker-compose.yml", ".github/**"], test: "docker compose config -q" }
   docs: { owns: ["docs/**", "README.md"] }
+toolchain:
+  backend:
+    language: csharp
+    version: "10.0"
+    framework: ASP.NET Core 10 Web API
+    integration: WebApplicationFactory + Testcontainers (SQL Server)
+    e2e: Playwright against the running stack (tests/e2e)
+    build: dotnet publish -c Release
+    container: mcr.microsoft.com/dotnet/aspnet:10.0 (chiseled), non-root, read-only filesystem
+    architecture: { tool: NetArchTest, config: services/api/tests/Architecture.Tests }
+  web:
+    language: typescript
+    version: "22"
+    framework: Angular 21
+    frameworks: { angular: "21" }
+    integration: Jest + Angular Testing Library
+    e2e: Playwright (+ axe, screenshots)
+    build: ng build --configuration production
+    container: nginx-unprivileged serving the static build
+    architecture: { tool: dependency-cruiser, config: apps/web/.dependency-cruiser.cjs }
+  mobile:
+    language: swift
+    framework: SwiftUI (iOS) + Jetpack Compose (Android, see android layer)
+    integration: Swift Testing with URLProtocol stubs
+    e2e: XCUITest + Maestro
+    build: xcodebuild archive (fastlane gym)
+    container: "n/a: mobile apps ship through the app stores (fastlane deliver)"
+  android:
+    language: kotlin
+    framework: Jetpack Compose
+    integration: Robolectric + Compose UI tests
+    e2e: Espresso + Maestro
+    build: ./gradlew bundleRelease (fastlane supply)
+    container: "n/a: Android apps ship through Google Play"

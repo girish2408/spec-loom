@@ -1,0 +1,51 @@
+# Ruby on Rails (Hotwire) — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: ruby-rails
+name: Ruby on Rails (Hotwire)
+tier: community
+kind: backend
+description: Rails 8.1 on Ruby 3.4, server-rendered with Hotwire (Turbo + Stimulus), Solid Queue, PostgreSQL.
+layers:
+  backend:
+    framework: Rails 8.1 + Hotwire
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: ruby
+    version: '3.4'
+    framework: Rails 8.1 + Hotwire
+    frameworks:
+      rails: '8.1'
+    integration: RSpec request specs + Testcontainers (PostgreSQL)
+    e2e: Playwright (or Capybara system tests)
+    build: bundle exec rails assets:precompile
+    container: ruby:3.4-slim multi-stage (Rails 8 Dockerfile), non-root
+    architecture:
+      tool: packwerk
+      config: packwerk.yml
+lanes:
+  backend:
+    owns:
+    - app/**
+    lint: bundle exec rubocop
+    test: bundle exec rspec
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

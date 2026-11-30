@@ -1,0 +1,26 @@
+id: csharp
+name: C# / .NET
+aliases: [dotnet, c#]
+files: ["*.csproj", "*.sln", global.json, Directory.Build.props]
+runtime: { eol: dotnet, default: "10.0", lts_only: true, detect: ["*.csproj:TargetFramework", "global.json:sdk.version", "Dockerfile:FROM mcr.microsoft.com/dotnet"] }
+formatter: dotnet format
+linter: .NET analyzers (AnalysisLevel latest-recommended) + StyleCop
+type_checker: compiler with <Nullable>enable</Nullable> and TreatWarningsAsErrors
+unit: xUnit + FluentAssertions + NSubstitute
+coverage: coverlet
+sast: { semgrep: [p/csharp, p/owasp-top-ten], extra: Security Code Scan analyzers }
+dependency_audit: dotnet list package --vulnerable --include-transitive (plus osv-scanner)
+lockfile: packages.lock.json (RestorePackagesWithLockFile) + central package management
+layout: "src/<Product>.<Context>.{Domain,Application,Infrastructure,Api}, tests/<Project>.Tests mirroring src"
+naming: "PascalCase types, methods and properties; camelCase locals and parameters; _camelCase private fields; I-prefix interfaces; Async suffix"
+commands:
+  format_check: dotnet format --verify-no-changes
+  lint: dotnet build -warnaserror
+  typecheck: dotnet build -warnaserror
+  test: dotnet test --collect:"XPlat Code Coverage"
+  audit: dotnet list package --vulnerable --include-transitive
+configs: ["*.csproj", .editorconfig]
+idioms:
+  - Nullable reference types on; records for DTOs and value objects.
+  - async all the way down with CancellationToken; never .Result or .Wait().
+  - Options pattern for configuration; constructor injection; no service locator.

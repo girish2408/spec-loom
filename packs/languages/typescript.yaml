@@ -1,0 +1,27 @@
+id: typescript
+name: TypeScript / JavaScript
+aliases: [javascript, js, ts, node]
+files: [package.json, tsconfig.json]
+runtime: { eol: nodejs, default: "22", detect: [".nvmrc", "package.json:engines.node", "Dockerfile:FROM node"] }
+formatter: prettier
+linter: eslint (typescript-eslint strict + security plugin)
+type_checker: 'tsc --noEmit with strict mode on (tsconfig "strict": true)'
+unit: vitest (jest for React Native)
+coverage: v8 coverage via vitest --coverage
+sast: { semgrep: [p/typescript, p/javascript, p/owasp-top-ten], extra: eslint-plugin-security }
+dependency_audit: npm audit --audit-level=high (plus osv-scanner on the lockfile)
+lockfile: package-lock.json (or pnpm-lock.yaml)
+layout: "src/ for code; features grouped by domain (src/features/<feature>/); tests next to code as *.test.ts; e2e/ for Playwright"
+naming: "camelCase variables and functions; PascalCase types, classes and React components; kebab-case file names; UPPER_SNAKE constants"
+commands:
+  format_check: npx prettier --check .
+  lint: npx eslint . --max-warnings=0
+  typecheck: npx tsc --noEmit
+  test: npx vitest run --coverage --coverage.thresholds.lines={coverage_min}
+  audit: npm audit --audit-level=high
+configs: [tsconfig.json, eslint.config.js|eslint.config.mjs|.eslintrc.*]
+idioms:
+  - "strict: true and noUncheckedIndexedAccess; no `any` (use `unknown` and narrow)."
+  - Validate every external input at the boundary (zod or valibot); types alone are not validation.
+  - Prefer const, pure functions and immutable updates; async/await over raw promise chains; handle every rejection.
+  - ES modules only; no default exports for shared modules (named exports keep refactors safe).

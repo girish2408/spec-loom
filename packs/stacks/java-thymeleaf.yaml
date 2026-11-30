@@ -1,0 +1,51 @@
+# Spring Boot + Thymeleaf (server-rendered) — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: java-thymeleaf
+name: Spring Boot + Thymeleaf (server-rendered)
+tier: community
+kind: web
+description: Server-rendered Spring Boot 4.1 MVC with Thymeleaf and htmx on Java 21, PostgreSQL.
+layers:
+  backend:
+    framework: Spring Boot 4.1 MVC + Thymeleaf + htmx
+  data:
+    primary: PostgreSQL 17
+    cache: Redis 7
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: java
+    version: '21'
+    framework: Spring Boot 4.1 MVC + Thymeleaf + htmx
+    frameworks:
+      spring-boot: '4.1'
+    integration: Spring Boot Test + Testcontainers
+    e2e: Playwright for Java (+ axe)
+    build: mvn -B verify
+    container: eclipse-temurin:21-jre, non-root
+    architecture:
+      tool: ArchUnit
+      config: src/test/java/**/ArchitectureTest.java
+lanes:
+  backend:
+    owns:
+    - services/web/**
+    lint: cd services/web && mvn -q checkstyle:check pmd:check
+    test: cd services/web && mvn -q verify
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md

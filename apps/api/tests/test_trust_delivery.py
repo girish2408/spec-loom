@@ -66,7 +66,7 @@ def test_full_run_stamps_replays_reruns_and_signs_off(isolated_env):
 
         doc = Document(io.BytesIO(r.content))
         headings = [p.text for p in doc.paragraphs if p.style.name.startswith("Heading")]
-        assert "1. Scope delivered" in headings and "6. Sign-off" in headings
+        assert "1. Scope delivered" in headings and "3. Best-practice conformance" in headings and "7. Sign-off" in headings
         assert any("US-01" in c.text for t in doc.tables for row in t.rows for c in row.cells)
 
         # baseline files can't be edited in place; other spec files can, and only dependents re-open

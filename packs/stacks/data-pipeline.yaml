@@ -1,0 +1,63 @@
+# Data / ETL pipelines (dbt + Dagster) — generated layout; edit freely. Tier rules: docs/guide/support-matrix.md
+id: data-pipeline
+name: Data / ETL pipelines (dbt + Dagster)
+tier: community
+kind: data
+description: Python 3.12 pipelines orchestrated by Dagster (Airflow acceptable), dbt for SQL transformations, data-quality tests, warehouse per
+  target.
+layers:
+  backend:
+    framework: Dagster assets (or Airflow DAGs) + dbt Core
+  sql:
+    framework: dbt models
+  data:
+    primary: warehouse per target (PostgreSQL, Snowflake, BigQuery, Synapse/Fabric)
+  infra:
+    iac: OpenTofu
+    local: Docker Compose
+    ci: per Org Profile (GitHub Actions, Azure Pipelines, GitLab, Jenkins, Bitbucket)
+toolchain:
+  backend:
+    language: python
+    version: '3.12'
+    framework: Dagster assets (or Airflow DAGs) + dbt Core
+    integration: pytest + Testcontainers (PostgreSQL) + dbt test
+    e2e: pipeline run on a sample dataset with expectations (dbt tests / Great Expectations)
+    build: uv build; dbt deps && dbt compile
+    container: python:3.12-slim, non-root
+    architecture:
+      tool: import-linter
+      config: pipelines/.importlinter
+  sql:
+    language: sql
+    framework: dbt models
+    integration: dbt test on a seeded database
+    e2e: 'n/a: covered by the pipeline end-to-end run'
+    build: dbt build
+    container: 'n/a: runs inside the pipeline image'
+lanes:
+  backend:
+    owns:
+    - pipelines/**
+    lint: cd pipelines && ruff check .
+    test: cd pipelines && pytest -q --cov --cov-branch --cov-fail-under=80
+  sql:
+    owns:
+    - dbt/**
+    lint: cd dbt && sqlfluff lint models
+    test: cd dbt && dbt build --select state:modified+
+  infra:
+    owns:
+    - infra/**
+    - deploy/**
+    - docker-compose.yml
+    - .github/**
+    - azure-pipelines.yml
+    - .gitlab-ci.yml
+    - Jenkinsfile
+    - bitbucket-pipelines.yml
+    test: docker compose config -q
+  docs:
+    owns:
+    - docs/**
+    - README.md
