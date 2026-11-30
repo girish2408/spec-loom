@@ -29,6 +29,15 @@ def _cli_available(cli: str) -> bool:
     return get_sandbox().mode == "docker" or shutil.which(cli) is not None
 
 
+def guard_rules(task: TaskEnvelope) -> list[str]:
+    """Sandbox guard policy from the guardrail pack (sandbox_guard): commands an agent may never run."""
+    guard = (task.guardrails or {}).get("sandbox_guard") or {}
+    rules = list(guard.get("deny") or [])
+    if not getattr(task, "docker_access", None):
+        rules += list(guard.get("deny_without_deploy_access") or [])
+    return [str(r) for r in rules]
+
+
 class ClaudeCodeHarness:
     id = "claude_code"
     label = "Claude Code (headless)"
@@ -62,6 +71,8 @@ class ClaudeCodeHarness:
             argv += ["--model", model]
         for v in visible:
             argv += ["--add-dir", v]
+        if denied := guard_rules(task):
+            argv += ["--disallowedTools", ",".join(denied)]
         state: dict[str, Any] = {"cost": 0.0, "result": "", "is_error": False}
 
         async def on_line(line: str) -> None:

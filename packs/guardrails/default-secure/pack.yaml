@@ -59,3 +59,32 @@ provisioning:
 steering:
   - steering/security.md
   - steering/coding.md
+
+# Commands agents may never run, even inside their sandbox (enforced by the harness, e.g. Claude Code
+# --disallowedTools). The sandbox itself already has no host Docker socket and only the keys a task needs.
+sandbox_guard:
+  deny:
+    - "Bash(git push:*)"
+    - "Bash(git commit:*)"
+    - "Bash(git rebase:*)"
+    - "Bash(git reset --hard:*)"
+    - "Bash(git config:*)"
+    - "Bash(sudo:*)"
+    - "Bash(su:*)"
+    - "Bash(rm -rf /:*)"
+    - "Bash(chmod 777:*)"
+    - "Bash(kubectl delete:*)"
+    - "Bash(terraform destroy:*)"
+    - "Bash(tofu destroy:*)"
+    - "Bash(terraform apply:*)"
+    - "Bash(tofu apply:*)"
+    - "Bash(printenv:*)"
+    - "Bash(env)"
+    - "Read(./.env)"
+    - "Read(./**/.env)"
+    - "Read(~/.ssh/**)"
+  # only tasks without deploy access (everything except T17 / OP-*) are denied the container runtime
+  deny_without_deploy_access:
+    - "Bash(docker:*)"
+    - "Bash(podman:*)"
+

@@ -48,6 +48,33 @@ class HarnessAdapter(Protocol):
     async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult: ...
 
 
+def core_rules() -> list[dict[str, Any]]:
+    """packs/core-rules.yaml: the single source of the rules every task receives."""
+    import yaml
+
+    from ..config import get_settings
+
+    path = get_settings().packs_dir / "core-rules.yaml"
+    if path.is_file():
+        return list((yaml.safe_load(path.read_text("utf-8")) or {}).get("rules", []))
+    return []
+
+
+def _guard_text(task: TaskEnvelope) -> str:
+    guard = (task.guardrails or {}).get("sandbox_guard") or {}
+    rules = list(guard.get("deny") or [])
+    if not getattr(task, "docker_access", None):
+        rules += list(guard.get("deny_without_deploy_access") or [])
+    return "".join(f"  - {r}\n" for r in rules) or "  - (none beyond the rules below)\n"
+
+
+def constitution_brief() -> str:
+    rules = core_rules()
+    if not rules:
+        return CONSTITUTION_BRIEF
+    return "".join(f"- {' '.join(str(r['rule']).split())}\n" for r in rules)
+
+
 CONSTITUTION_BRIEF = """\
 - The spec in docs/spec/ is the source of truth. Read it before you change code.
 - Ask, don't guess: if something is unclear, record an assumption in docs/spec/assumptions.md and continue.
@@ -116,8 +143,10 @@ Features in scope for this task:
 {chr(10).join('  - ' + o for o in task.owns) or '  - (read-only task)'}
 {('# Read-only reference folders' + chr(10) + extra) if extra else ''}
 
+# Commands you must not run (sandbox guard policy)
+{_guard_text(task)}
 # Non-negotiable rules
-{CONSTITUTION_BRIEF}
+{constitution_brief()}
 # Company guardrails ({task.guardrails.get('name', task.guardrails.get('id'))})
 Security standard: {security.get('standard', 'n/a')}; secrets: {security.get('secrets', 'env')};
 auth: {security.get('auth', 'n/a')}; data residency: {security.get('data_residency', 'n/a')};

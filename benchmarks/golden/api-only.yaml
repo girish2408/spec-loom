@@ -1,0 +1,11 @@
+request:
+  door: new
+  name: Rates API
+  description: Partners query daily exchange rates through an authenticated API with usage quotas.
+  platforms: [api]
+  features: [Get rates, Usage quotas]
+  autonomy: L3
+expect:
+  tasks: [t08.api, t09.data, g.freeze, g.goal]
+  absent: [t13.web.f01, t04.ux]
+  min_critical_path_hours: 6

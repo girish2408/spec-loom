@@ -1,0 +1,58 @@
+# The non-negotiable rules every agent task receives, in this order. Single source of truth: the harness prompt is
+# rendered from this file, and tests/test_core_rules.py keeps it in sync with the constitution, the gates and the
+# checks that enforce each rule. Change a rule here, in a pull request, with the reason in docs/framework-changelog.md.
+version: 2
+rules:
+  - id: CR-01
+    rule: The spec in docs/spec/ is the source of truth. Read it before you change code.
+    article: I
+    enforced_by: { gates: [spec_consistency, requirements_baseline, baseline_intact] }
+  - id: CR-02
+    rule: "Ask, don't guess: if something is unclear, record an assumption in docs/spec/assumptions.md and continue."
+    article: II
+    enforced_by: { checks: [required_sections] }
+  - id: CR-03
+    rule: Code only against the frozen contracts in docs/spec/contracts/.
+    article: III
+    enforced_by: { gates: [contract_freeze, contract_test] }
+  - id: CR-04
+    rule: Write ONLY inside the paths you own (listed below). Never touch other files.
+    article: IV
+    enforced_by: { checks: [owned_paths] }
+  - id: CR-05
+    rule: Every behaviour you add has tests. Never weaken, skip or delete existing tests.
+    article: V
+    enforced_by: { gates: [test_suite, test_integrity, traceability] }
+  - id: CR-06
+    rule: Never write secrets. Use environment variables and update .env.example with placeholders.
+    article: X
+    enforced_by: { gates: [security_scan] }
+  - id: CR-07
+    rule: The product must never import, reference or depend on SpecLoom.
+    article: VIII
+    enforced_by: { gates: [security_scan] }
+  - id: CR-08
+    rule: "Do not run git commit, push or branch commands: SpecLoom commits and merges your owned paths for you."
+    article: IV
+    enforced_by: { checks: [owned_paths] }
+  - id: CR-09
+    rule: "Never commit infrastructure state or secrets: *.tfstate, .terraform/, *.tfvars, .env files."
+    article: X
+    enforced_by: { gates: [security_scan] }
+  - id: CR-10
+    rule: >-
+      No shortcuts: never mock the thing under test, hard-code expected outputs, catch-and-ignore errors, disable
+      a check, or stub a feature as "TODO". If you are tempted, list the shortcut and why you rejected it under
+      "Shortcuts rejected" in your summary.
+    article: V
+    enforced_by: { gates: [review_verdict, test_integrity], checks: [exit_verification] }
+  - id: CR-11
+    rule: >-
+      Ground framework, cloud and library facts in the vendor's official documentation (cite the page in decision
+      sheets and ADRs); never rely on memory for limits, prices or API behaviour.
+    article: I
+    enforced_by: { gates: [spec_consistency] }
+  - id: CR-12
+    rule: When you fix a failure, add a check for it to docs/governance/anti-regression.yaml so it cannot come back.
+    article: XI
+    enforced_by: { gates: [anti_regression] }

@@ -65,7 +65,8 @@ async def _spec_consistency(ctx: GateContext, emit: Emit) -> GateResult:
             return GateResult(False, f"PRD does not cover: {', '.join(uncovered)}")
     challenge = ctx.product_dir / SPEC / "adr-challenge.md"
     if challenge.exists():
-        broken = re.findall(r"holds:\s*\**\s*no\b[^\n]*", challenge.read_text("utf-8", errors="replace"), re.I)
+        broken = re.findall(r"^\s*[-*]?\s*\**holds\**\s*:\s*\**\s*no\b[^\n]*",
+                            challenge.read_text("utf-8", errors="replace"), re.I | re.M)
         if broken:
             return GateResult(False, "The adversarial review found decisions that do not hold — revise the ADRs or "
                                      "answer each challenge in the ADR:\n" + "\n".join(f"- {b}" for b in broken[:10]))

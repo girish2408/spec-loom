@@ -783,6 +783,22 @@ class RunManager:
             notify(f"run_{status}", messages[status], run_id)
         if final and status in ("passed", "failed", "cancelled"):
             governance.on_run_finished(run_id, status)
+        if final and status in ("passed", "failed"):
+            self._retro(run_id)
+
+    @staticmethod
+    def _retro(run_id: int) -> None:
+        """Retro protocol (metrics.py): write the retro, escalate what crossed a limit. Never breaks a run."""
+        try:
+            from .. import evolution, metrics
+
+            path, rules = metrics.retro(run_id)
+            if path is not None:
+                emit_event(run_id, f"Retro written: {path.name}" + (f" — {len(rules)} escalation(s)" if rules else ""))
+            for rule in rules:
+                evolution.raise_proposal(run_id, rule)
+        except Exception:  # pragma: no cover - measurement must never fail a delivery
+            log.exception("retro failed for run %s", run_id)
 
 
 manager = RunManager()

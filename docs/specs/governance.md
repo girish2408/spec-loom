@@ -76,3 +76,51 @@ The finalize gate exports the ledger into the product repository as `docs/govern
 | Approve a CR (`a.cr`) | Org Profile `approval_chain.change_request` |
 | Edit, activate, retire lessons | architect (or admin) |
 | Read ledger and lessons | viewer |
+
+## 6. Evidence
+- **Fingerprints** (`evidence.py`). A passed task records the sha256 of its outputs (owned paths) and of the spec
+  files it read, plus the commit. `GET /runs/{id}/evidence` lists **stale** tasks: those whose inputs changed after
+  they finished.
+- **Test integrity** (`g.test_integrity`). Compared with the run's starting commit (`runs.base_commit`): no test file
+  deleted, no skip/only marker added, no coverage drop. A CR that deliberately removes tests names them in
+  `allowed_deletions`.
+- **Anti-regression checklist** (`docs/governance/anti-regression.yaml` in the product, `g.regression`). Every
+  fixed failure adds a command that must keep passing (core rule CR-12).
+- **Ledger lint** (`g.ledger`, before finalize): hash chain intact, no gaps, required fields, valid statuses,
+  resolvable references.
+- **Delta-spec CRs** (`g.delta`): the CR delta has ADDED / MODIFIED / REMOVED, and modified stories keep their ids.
+
+## 7. Control and deviations
+`POST /runs/{id}/nodes/{key}/actions` supports start, skip, defer, resolve, confirm and reopen.
+- **Unmet dependencies.** Acting on a task whose dependencies are unmet is **refused** (409, with the unmet list).
+- **Forcing.** `force: true` (architect or admin) needs a reason and writes a ledger **Deviation**.
+- **Skip and defer** always need a reason and are Deviations too.
+- **Release slicing.** `POST /runs/{id}/slice` keeps the named stories and defers the rest.
+- **Resume.** Reopens failing tasks only: failed tasks and those skipped because of them.
+
+## 8. Waits
+**External dependencies** (`waits.py`, handler `wait`, `params.wait = external`):
+- **Asks.** Fixed asks are written to `docs/external/<id>.md`, with a contract file `docs/external/<id>.yaml` for the answers.
+- **Proof.** A checker (file, env, https) proves each ask.
+- **Manual confirmations** are counted as **UNPROVEN** and shown in the release evidence.
+- **Exchange log.** Every step is appended to `docs/external/exchange-log.md`.
+
+**Review windows** (`params.wait = review`) are resolved, failed or deferred by a person.
+
+## 9. Incoming
+Every request is logged (`POST /incoming`) and classified by explicit keyword rules: feature, bug, change, infra,
+ops, security or question, plus the door it should take. The reasons are shown, and a person routes it to a CR, a
+run or an answer. Corrections to the classification are kept.
+
+## 10. Measurement and retro
+`GET /runs/{id}/metrics` reports:
+- agent, human and waiting time
+- feature time per story
+- estimate vs actual
+- cost against budget
+- fix loops per gate
+
+When a run ends, `docs/governance/retro-run-<id>.md` is written. Each escalation rule that fires (estimate error,
+fix loops, approval wait, budget, waiting share) becomes a framework proposal.
+
+Golden fixture projects live in `benchmarks/golden/` and are checked by `tests/test_golden.py`.

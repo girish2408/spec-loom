@@ -278,3 +278,23 @@ class FrameworkProposal(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IncomingRequest(Base):
+    """Every request that reaches SpecLoom, classified before it becomes work (docs/specs/governance.md §Incoming)."""
+
+    __tablename__ = "incoming_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant: Mapped[str] = mapped_column(String(40), default="default", index=True)
+    text: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(40), default="portal")  # portal | api | email | jira | servicenow …
+    kind: Mapped[str] = mapped_column(String(20))  # feature | bug | change | infra | ops | security | question
+    door: Mapped[str | None] = mapped_column(String(20), nullable=True)  # new | change | adopt | ops | none
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    reasons: Mapped[list] = mapped_column(JSON, default=list)
+    product_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="new")  # new | routed | rejected | answered
+    routed_to: Mapped[str | None] = mapped_column(String(80), nullable=True)  # CR ref, run id, ticket
+    created_by: Mapped[str] = mapped_column(String(200), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

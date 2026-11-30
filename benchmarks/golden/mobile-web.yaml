@@ -1,0 +1,10 @@
+request:
+  door: new
+  name: Clinic Queue
+  description: Patients join a clinic queue from their phone and staff call the next patient from a web screen.
+  platforms: [web, ios, android]
+  features: [Join queue, Call next, Now serving screen]
+  autonomy: L2
+expect:
+  tasks: [t04.ux, t10.tokens, a.analyze, a.release, g.goal]
+  min_critical_path_hours: 8

@@ -396,6 +396,18 @@ def run_evidence(run_id: int, who: Principal = Depends(run_viewer)) -> dict:
     return evidence.report(run_id, Path(detail["project"]["workspace_path"]))
 
 
+@app.get("/runs/{run_id}/metrics")
+def run_metrics(run_id: int, who: Principal = Depends(run_viewer)) -> dict:
+    """Agent, human and waiting time; feature time per story; estimate vs actual; escalations."""
+    from . import metrics
+
+    try:
+        m = metrics.compute(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Run not found") from exc
+    return {**m, "escalations": metrics.escalations(m)}
+
+
 @app.get("/runs/{run_id}/plan")
 def run_plan(run_id: int, who: Principal = Depends(run_viewer)) -> dict:
     """Waves, critical path and slack per task (estimate_h)."""
@@ -405,6 +417,47 @@ def run_plan(run_id: int, who: Principal = Depends(run_viewer)) -> dict:
         return control.plan(run_id)
     except KeyError as exc:
         raise HTTPException(404, "Run not found") from exc
+
+
+class IncomingBody(BaseModel):
+    text: str = Field(min_length=3, max_length=20000)
+    source: str = Field(default="portal", max_length=40)
+    product_path: str | None = Field(default=None, max_length=500)
+
+
+class IncomingRoute(BaseModel):
+    status: Literal["routed", "rejected", "answered", "new"]
+    routed_to: str | None = Field(default=None, max_length=80)
+    kind: Literal["feature", "bug", "change", "infra", "ops", "security", "question"] | None = None
+
+
+@app.post("/incoming", status_code=201)
+def incoming_log(body: IncomingBody, who: Principal = Depends(requester)) -> dict:
+    """Log and classify a request before it becomes work (rules, not a model: the reasons are shown)."""
+    from . import incoming
+
+    row = incoming.log(body.text, who.subject, who.tenant, body.source, body.product_path)
+    audit.record(who.subject, "incoming.log", f"incoming:{row['id']}", {"kind": row["kind"]})
+    return row
+
+
+@app.get("/incoming")
+def incoming_list(status: str | None = None, who: Principal = Depends(viewer)) -> list[dict]:
+    from . import incoming
+
+    return incoming.listing(who.tenant, status)
+
+
+@app.post("/incoming/{request_id}")
+def incoming_route(request_id: int, body: IncomingRoute, who: Principal = Depends(architect)) -> dict:
+    from . import incoming
+
+    try:
+        row = incoming.route(request_id, who.tenant, body.status, body.routed_to, body.kind)
+    except KeyError as exc:
+        raise HTTPException(404, "Request not found") from exc
+    audit.record(who.subject, f"incoming.{body.status}", f"incoming:{request_id}", {"to": body.routed_to})
+    return row
 
 
 class OpsRequest(BaseModel):
