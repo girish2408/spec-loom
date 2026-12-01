@@ -9,7 +9,8 @@ infrastructure, security and coding rules as automated gates.
 
 Everything is driven from a web portal. Users never need a terminal.
 
-> Status: **v0.6 — enterprise preview.** Install with `pip install spec-loom` or `npx spec-loom up`. Separate control
+> Status: **v0.7 — enterprise preview.** Install from the [latest release](https://github.com/girish2408/spec-loom/releases/latest)
+> in three commands (see [Get started](#get-started-10-minutes)). Separate control
 > and execution planes, SpecLoom's own sandbox engine (no host Docker socket), sealed keys, SSO/roles, several
 > companies per install, several workers with fail-over, audit log and ledger, environments with promotion, rollback
 > and destroy, prompt-injection defences, and a scored benchmark. Not yet proven with real models at scale —
@@ -63,40 +64,105 @@ A real run is refused up front if the chosen cloud's credentials or CLI are miss
 | **B · Change request** | A bug or feature for a SpecLoom-built product | A branch with the fix, regression tests and a new spec version; auto-merged when all tests pass |
 | **C · Adopt existing app** | A local folder or Git URL | A new folder with the app migrated to your company standard stack; original untouched |
 
-## Install (pick one)
+## Get started (10 minutes)
 
-| | Command | Needs | What you get |
-|---|---|---|---|
-| **pip** | `pip install spec-loom` → `specloom start` | Python 3.11+, git (Docker recommended) | One process: portal + API + worker on http://localhost:8000, data in `~/.specloom` |
-| **npx** | `npx spec-loom up` | Docker Desktop / Engine + Compose v2 | The published images: PostgreSQL, portal + API, worker, SpecLoom's own isolated sandbox engine |
-| **source** | `git clone … && docker compose up --build` | Docker | The same stack built from this repository (for contributors) |
+**You need:** Python 3.11+, [Docker Desktop](https://www.docker.com/products/docker-desktop/) running, and one coding
+agent you can sign in to (Claude, ChatGPT/Codex, Gemini, GitHub Copilot or Cursor). On Windows, use WSL (Ubuntu).
 
-Both packages open the portal signed in as admin. Then:
-
-1. **Settings → Keys**: add `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`). Keys are sealed to the worker — the API can
-   store them but never read them.
-2. **Start a project**: an idea, a change, or an existing app. Leave the harness on **Simulated** for a free first run.
-3. Watch the live board, approve the gates, open `~/SpecLoomProjects/<name>`.
-
-Not published yet? Until the first release (see [docs/releasing.md](docs/releasing.md)) build the wheel with
-`scripts/build_python_package.sh` and `pip install apps/api/dist/*.whl`, or use the source route.
-
-**Source route in detail** (8 GB RAM):
+**1. Install** (Mac, Linux or WSL terminal):
 
 ```bash
-git clone https://github.com/girish2408/spec-loom.git && cd spec-loom
-cp .env.example .env        # set SPECLOOM_BOOTSTRAP_ADMIN_TOKEN and SPECLOOM_SECRET_KEY
-docker compose up --build   # db, api, worker, sandbox-engine (SpecLoom's own Docker), web
+python3 -m venv ~/specloom-env && source ~/specloom-env/bin/activate
+pip install "https://github.com/girish2408/spec-loom/releases/download/v0.7.0/spec_loom-0.7.0-py3-none-any.whl"
 ```
 
-Open **http://localhost:3000**, sign in with the bootstrap token, create personal tokens in **Settings**, then remove
-the bootstrap token. For company SSO: `docker compose --profile sso up` with `SPECLOOM_AUTH=proxy`. Several companies
-on one install: `SPECLOOM_TENANCY=multi`, then add organisations in **Settings** (platform admin). More workers:
-`docker compose up --scale worker=3` with PostgreSQL — runs move to another worker if one stops.
+Newer versions are on the [Releases page](https://github.com/girish2408/spec-loom/releases). Once SpecLoom is on
+PyPI this becomes `pipx install spec-loom`.
 
-Generated products are written to `../SpecLoomProjects/` — a folder **next to** the framework, never inside it
-(configurable via `SPECLOOM_WORKSPACE_HOST`). To adopt an existing app, put it in `../SpecLoomSources/`
-(`SPECLOOM_SOURCES_HOST`) or give a Git URL.
+**2. Set up and start:**
+
+```bash
+specloom init      # once: folders, keys, and the sandbox image the agents run in (a few minutes)
+specloom start     # portal + API + worker on http://localhost:8000
+```
+
+`start` prints a one-time sign-in link. Open it, and you are the admin. Next time, run
+`source ~/specloom-env/bin/activate && specloom start`; `specloom signin` prints a fresh link.
+
+**3. Sign in a coding agent.** Any one of these is enough. Add tokens in the portal under **Settings → Keys**, where
+they are encrypted so that only the worker can read them:
+
+| If you have… | Do this |
+|---|---|
+| A Claude plan (Pro, Max, Team, Enterprise) | Run `claude setup-token` and add the token as `CLAUDE_CODE_OAUTH_TOKEN` |
+| An Anthropic API key | Add it as `ANTHROPIC_API_KEY` |
+| ChatGPT or an OpenAI key | Add `OPENAI_API_KEY`, or run `codex login` on this computer (local agents) |
+| Google Gemini | Add `GEMINI_API_KEY`, or run `gemini` → Login with Google (local agents) |
+| GitHub Copilot | Add `COPILOT_GITHUB_TOKEN` (fine-grained PAT with *Copilot Requests*) |
+| Cursor | Add `CURSOR_API_KEY` |
+| Bedrock, Vertex, Azure OpenAI, OpenRouter, Ollama | See [Agent sign-in](docs/specs/signin.md) |
+
+**Settings → Coding agents** and `specloom doctor` show which sign-in is active. No agent yet? Choose the
+**Simulated** harness for a free walk-through: it runs every step and check, but writes no app code.
+
+## Your first project
+
+1. **Start a project → New product**, and fill in:
+   - **Name** and **description:** what the product is for, in plain words.
+   - **Features:** one line each.
+   - **Platforms:** web, API, iOS, Android.
+   - **Stack:** for example *Standard* (Next.js + FastAPI), or any [supported stack](docs/guide/support-matrix.md).
+   - **AI harness:** the agent you signed in.
+   - **Deploy to:** *This computer*.
+   - **Autonomy:**
+     - **L3:** runs on its own; good for a first try.
+     - **L2:** stops for your approvals.
+2. **Optional: learn from an existing system.** Give the address of an app you own, and tick the permission box.
+   SpecLoom studies its screens, drafts the spec from them, and after deploying checks that the new app matches
+   ([how it works](docs/specs/reference.md)).
+3. Click **Review → Launch**, and watch the run page. It shows every task, the agent's live log, and each check
+   (tests, security scans, best practices, end-of-life). A failed check sends the work back to be fixed, up to 3
+   times.
+4. **Approve** when asked (at L2). The release must be approved by someone *other* than the person who started the
+   run (segregation of duties). Add a second person in **Settings → Access tokens** with the `release-manager` role.
+5. **When it finishes:**
+   - The run page shows the app's local address; open it.
+   - The code, specs and reports are in `~/SpecLoomProjects/<name>`, with every step as a git commit.
+   - **⤓ Sign-off pack (Word)** gives you the scope, test evidence, best-practice score, security, approvals and
+     open items, ready for a client or a steering committee.
+
+## Working with SpecLoom day to day
+
+| You want to… | Do this |
+|---|---|
+| Fix a bug or add a feature | **Start a project → Change request**, pick the product. You get a branch with the change, regression tests and an updated spec, merged when every check passes (or after approval at L2). |
+| Bring in an app you already have | **Start a project → Adopt existing app** with a Git URL or a folder in `~/SpecLoomSources`. Choose *in place* (changes delivered as pull requests) or *modernize* (migrated to your standard stack). |
+| Edit a spec without re-running everything | Open the run → **Files** → a file under `docs/spec/` → **Edit**. Only the tasks that depend on it re-run. |
+| See how products are doing | **Portfolio** (DORA metrics and cost per product), the delivery board, `GET /quality?product=`. |
+| Price a bid | `POST /estimate` with the same fields as a project: tasks, calendar days, AI cost range, human review hours. |
+| Set company rules | **Org Profile** (approvals, standards, languages, models), guardrail packs, practice packs. Every rule here is checked, and it shows in the sign-off pack. |
+| Use your own stack | `specloom stack draft --describe "Go chi API with a React SPA"` (or `--repo path`) writes a draft stack pack to finish and validate. |
+| Check a folder against the practices | `specloom practices <folder> --stack <id>` |
+| Diagnose setup | `specloom doctor` |
+
+Generated products are written to `~/SpecLoomProjects/`, never inside the framework. To adopt an app, put it in
+`~/SpecLoomSources/` or give a Git URL.
+
+## Other ways to run
+
+| | Command | Use it for |
+|---|---|---|
+| **Docker Compose from source** | `git clone https://github.com/girish2408/spec-loom.git && cd spec-loom && cp .env.example .env && docker compose up --build` | Teams and contributors: PostgreSQL, portal, API, workers and SpecLoom's own sandbox engine. The portal is on http://localhost:3000; sign in with the bootstrap token from `.env`. |
+| **npx** (after the npm release) | `npx spec-loom up` | The published images, with no Python |
+| **Build the wheel yourself** | `scripts/build_python_package.sh && pip install apps/api/dist/*.whl` | Testing unreleased changes |
+
+For a team setup:
+
+- **Company SSO:** `docker compose --profile sso up` with `SPECLOOM_AUTH=proxy`, or OIDC + SCIM
+  ([integrations](docs/specs/integrations.md)).
+- **Several companies on one install:** `SPECLOOM_TENANCY=multi`.
+- **More workers:** `docker compose up --scale worker=3`. Runs move to another worker if one stops.
+- **Kubernetes:** the Helm chart in `deploy/helm/spec-loom`.
 
 ## How it works
 
@@ -153,12 +219,18 @@ spec-loom/
 
 ## Supported harnesses
 
-| Harness | How it runs | Needs |
+| Harness | How it runs | Sign in with |
 |---|---|---|
-| Simulated | Built-in, deterministic demo output | Nothing |
-| Claude Code | `claude -p` headless, inside the product folder | `ANTHROPIC_API_KEY` |
-| Codex | `codex exec` in workspace-write sandbox | `OPENAI_API_KEY` |
-| Generic | Built-in tool loop over any OpenAI-compatible endpoint (Azure OpenAI, Ollama, Phi, etc.) | `GENERIC_BASE_URL`, `GENERIC_API_KEY`, `GENERIC_MODEL` |
+| Simulated | Built-in demo: every step and check, no app code | Nothing |
+| Claude Code | `claude -p` headless, inside the product folder | Claude plan token · API key · Bedrock · Vertex · local login |
+| Codex | `codex exec` in workspace-write sandbox | ChatGPT sign-in · OpenAI API key |
+| Gemini CLI *(experimental)* | `gemini -p` headless | Google login · Gemini API key · Vertex AI |
+| GitHub Copilot CLI *(experimental)* | `copilot -p` with the sandbox guard as deny rules | Copilot token · `copilot login` |
+| Cursor CLI *(experimental)* | `agent -p --force` | Cursor API key · `agent login` |
+| Generic | Built-in tool loop over any OpenAI-compatible endpoint (Azure OpenAI, OpenRouter, Ollama…) | `GENERIC_BASE_URL`, `GENERIC_API_KEY`, `GENERIC_MODEL` |
+
+Experimental adapters were built from each vendor's documented headless mode, and are promoted once they pass the
+harness-parity benchmark. All options: [docs/specs/signin.md](docs/specs/signin.md).
 
 ## Roadmap
 

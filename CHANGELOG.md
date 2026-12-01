@@ -5,6 +5,8 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 [docs/framework-changelog.md](docs/framework-changelog.md).
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-01
 ### Added
 - Apache-2.0 licence, NOTICE, DCO sign-off check, open-core editions (EDITIONS.md), SemVer policy, docs site.
 - Signed releases: Sigstore-signed images, build provenance attestations, PyPI attestations, npm provenance.
