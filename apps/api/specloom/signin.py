@@ -114,6 +114,12 @@ def ready(harness: str, method: Method) -> tuple[bool, str]:
             missing = [e for e in method.env_all if not os.environ.get(e)]
             return (not missing, "set" if not missing else f"needs {', '.join(missing)}")
         found = [e for e in method.env_any if os.environ.get(e)]
+        if found:
+            from .secrets_store import WRONG_PLACE
+
+            wrong = WRONG_PLACE.get(found[0])
+            if wrong and os.environ.get(found[0], "").startswith(wrong[0]):
+                return False, f"{found[0]} holds the wrong kind of credential. {wrong[1]}"
         return (bool(found), f"using {found[0]}" if found else f"needs {' or '.join(method.env_any)}")
     if not _local():
         return False, "sign-ins on this computer are not visible inside the Docker sandbox: use a token method"

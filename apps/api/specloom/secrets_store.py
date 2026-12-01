@@ -102,11 +102,23 @@ def open_sealed(blob: str, name: str, tenant: str) -> str:
 # ---------------------------------------------------------------------------- store
 
 
+# Values that are clearly the wrong kind of credential for this name (prefix → what to do instead)
+WRONG_PLACE = {
+    "ANTHROPIC_API_KEY": ("sk-ant-oat", "This is a Claude subscription token (from `claude setup-token`), not an API key: "
+                                        "save it as CLAUDE_CODE_OAUTH_TOKEN instead."),
+    "CLAUDE_CODE_OAUTH_TOKEN": ("sk-ant-api", "This is an Anthropic API key, not a subscription token: save it as "
+                                              "ANTHROPIC_API_KEY instead."),
+}
+
+
 def put(name: str, value: str, actor: str, public_b64: str, tenant: str = "default") -> None:
     if name not in allowed_names():
         raise SecretError(f"{name} is not a key SpecLoom uses")
     if not value or len(value) > 20_000 or "\n" in value.strip():
         raise SecretError("The value must be a single line")
+    wrong = WRONG_PLACE.get(name)
+    if wrong and value.strip().startswith(wrong[0]):
+        raise SecretError(wrong[1])
     blob = seal(public_b64, name, tenant, value.strip())
     with session_scope() as s:
         row = s.scalar(select(Secret).where(Secret.tenant == tenant, Secret.name == name))

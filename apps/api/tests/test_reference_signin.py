@@ -183,3 +183,43 @@ def test_new_agent_commands_use_documented_headless_flags():
     assert "--deny-tool" in c and "shell(git push:*)" in c
     cur = CursorHarness().argv("do it", "gpt-5", t, [])
     assert cur[:3] == ["agent", "-p", "--force"] and cur[-1] == "do it" and "--model" in cur
+
+
+def test_wrong_kind_of_claude_credential_is_caught(monkeypatch):
+    from specloom import secrets_store
+    from specloom.runner.engine import signin_error
+
+    with pytest.raises(secrets_store.SecretError, match="CLAUDE_CODE_OAUTH_TOKEN"):
+        secrets_store.put("ANTHROPIC_API_KEY", "sk-ant-oat01-abcdefghijklmnop", "me", "unused")
+    with pytest.raises(secrets_store.SecretError, match="ANTHROPIC_API_KEY"):
+        secrets_store.put("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-api03-abcdefghijklmnop", "me", "unused")
+    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-oat01-abcdefghijklmnop")
+    row = next(m for m in signin.status("claude_code")["methods"] if m["id"] == "api_key")
+    assert not row["ready"] and "wrong kind" in row["note"]
+    assert "Settings → Keys" in (signin_error("Invalid API key · Fix external API key") or "")
+    assert "credit" in (signin_error("Your credit balance is too low to access the API") or "")
+    assert signin_error("tests failed: 3 errors") is None
+
+
+def test_sandbox_reads_huge_single_line_output(tmp_path, monkeypatch):
+    """Claude Code prints a whole file in one stream-json line; >64 KiB used to crash with
+    'Separator is not found, and chunk exceed the limit' (T04 UX, T06 threat model)."""
+    import sys
+
+    from specloom import sandbox
+
+    monkeypatch.setenv("SPECLOOM_SANDBOX", "local")
+    sb = sandbox.get_sandbox()
+    seen: list[int] = []
+
+    async def on_line(line: str) -> None:
+        seen.append(len(line))
+
+    script = "import sys; sys.stdout.write('x' * 3_000_000 + '\\n'); print('after'); sys.stdout.write('tail')"
+    code, out = asyncio.run(sb.run([sys.executable, "-c", script], tmp_path, env_names=[], timeout=60,
+                                   on_line=on_line, label="t"))
+    assert code == 0
+    assert seen == [3_000_000, 5, 4]
+    assert "after" in out and "tail" in out and "[truncated]" in out

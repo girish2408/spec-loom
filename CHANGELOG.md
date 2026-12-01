@@ -5,6 +5,15 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 [docs/framework-changelog.md](docs/framework-changelog.md).
 
 ## [Unreleased]
+### Fixed
+- Agents that print a very long output line (a whole document in one tool call, e.g. the UX spec or threat model)
+  no longer crash the task with "Separator is not found, and chunk exceed the limit".
+- Run page: a failed run says which task failed and why (its result and last errors) at the top, and clicking a
+  task scrolls to its details instead of opening them off-screen below the board.
+- A rejected key or expired login stops the task at once with how to fix it (Settings → Keys), instead of retrying
+  three times; out-of-credit errors say so.
+- Settings → Keys refuses a Claude subscription token saved as ANTHROPIC_API_KEY (and an API key saved as
+  CLAUDE_CODE_OAUTH_TOKEN), and `doctor` / Settings flag such a value already set in .env.
 
 ## [0.7.0] - 2026-12-01
 ### Added

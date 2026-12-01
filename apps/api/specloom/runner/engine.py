@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -112,6 +113,25 @@ def _deploy_scope(params: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]
                                   "otherwise.")
         creds = [f"ADMIN_{c}" for c in creds]
     return {"credentials": creds, "docker_access": bool(cloud.get("docker_access"))}
+
+
+SIGNIN_ERRORS = re.compile(
+    r"(invalid api key|invalid x-api-key|authentication_error|fix external api key|oauth token (has )?expired|"
+    r"please run /login|not logged in|invalid_api_key|incorrect api key|unauthorized|401 unauthori[sz]ed|"
+    r"credit balance is too low|insufficient_quota|billing)", re.I)
+
+
+def signin_error(text: str) -> str | None:
+    """A sign-in or billing failure from the agent, explained, or None."""
+    if not text or not SIGNIN_ERRORS.search(text):
+        return None
+    if re.search(r"credit balance|insufficient_quota|billing", text, re.I):
+        return ("The agent's account has no credit left (billing). Add credit with the provider, or sign in another "
+                "way in Settings → Keys, then press Resume.")
+    return ("The coding agent could not sign in: the key or token was rejected. Check it in Settings → Keys "
+            "(a Claude plan token starting sk-ant-oat belongs in CLAUDE_CODE_OAUTH_TOKEN, an API key starting "
+            "sk-ant-api in ANTHROPIC_API_KEY), or choose another sign-in option there, then press Resume. "
+            "Retrying cannot fix this, so the run stopped at once.")
 
 
 class RunManager:
@@ -446,6 +466,12 @@ class RunManager:
                     await emit("debug", "Result discarded: this task was reset by a fix loop while it ran")
                     return
                 summary = result.summary
+                signin_problem = signin_error(result.summary) if not result.ok else None
+                if signin_problem:  # retrying cannot fix a bad key or an expired login: stop at once and say how
+                    self._set_node(run_id, key, status="failed", finished_at=now(), attempts=999,
+                                   summary=f"{signin_problem}\n\nAgent said: {result.summary[:500]}")
+                    await emit("error", signin_problem)
+                    return
                 if not result.ok:
                     problems = [f"The agent reported a failure: {result.summary[:1500]}"]
                 else:

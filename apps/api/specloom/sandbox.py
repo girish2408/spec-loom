@@ -241,16 +241,31 @@ class Sandbox:
         )
         lines: list[str] = []
 
+        async def emit_line(raw: bytes) -> None:
+            line = raw.decode("utf-8", errors="replace").rstrip()
+            lines.append(line[:MAX_KEPT_LINE] + (" …[truncated]" if len(line) > MAX_KEPT_LINE else ""))
+            if len(lines) > 4000:
+                del lines[:1000]
+            if on_line and line:
+                await on_line(line)
+
         async def pump() -> None:
+            """Read in chunks and split on newlines ourselves: agents print single JSON lines of several MB (a whole
+            file in one tool call), which StreamReader's line API rejects ("Separator is not found, and chunk
+            exceed the limit")."""
             if proc.stdout is None:  # explicit: asserts vanish under python -O
                 raise RuntimeError("internal invariant failed: proc.stdout is not None")
-            async for raw in proc.stdout:
-                line = raw.decode("utf-8", errors="replace").rstrip()
-                lines.append(line)
-                if len(lines) > 4000:
-                    del lines[:1000]
-                if on_line and line:
-                    await on_line(line)
+            buf = bytearray()
+            while chunk := await proc.stdout.read(READ_CHUNK):
+                buf += chunk
+                while (nl := buf.find(b"\n")) >= 0:
+                    await emit_line(bytes(buf[:nl]))
+                    del buf[:nl + 1]
+                if len(buf) > MAX_LINE:  # a runaway line with no newline: hand it over and keep going
+                    await emit_line(bytes(buf))
+                    buf.clear()
+            if buf:
+                await emit_line(bytes(buf))
 
         try:
             await asyncio.wait_for(pump(), timeout=timeout)
@@ -263,6 +278,11 @@ class Sandbox:
                 raise
             return 124, "\n".join(lines[-200:]) + f"\n[sandbox] timed out after {timeout}s"
         return code, "\n".join(lines)
+
+
+READ_CHUNK = 1 << 16           # 64 KiB reads
+MAX_LINE = 64 * 1024 * 1024    # a single output line may be this large before it is handed over unsplit
+MAX_KEPT_LINE = 20_000         # what is kept of one line for the task's log/summary
 
 
 async def _docker_kill(name: str) -> None:
