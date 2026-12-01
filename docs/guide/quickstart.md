@@ -25,7 +25,16 @@ Open <http://localhost:3000> and paste the setup token. It is **single-use**: Sp
 admin token, which the browser keeps. Create tokens for colleagues in **Settings → Access**.
 
 ## Your first product
-1. **Settings → Keys**: add `ANTHROPIC_API_KEY` (or `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`).
+1. **Sign in a coding agent.** Any one of these is enough:
+   - **Claude subscription:** run `claude setup-token`, then add the token as `CLAUDE_CODE_OAUTH_TOKEN` in **Settings → Keys**.
+   - **Claude Code already signed in on this computer:** works as-is when agents run locally (no Docker).
+   - **ChatGPT:** run `codex login` on this computer.
+   - **Google:** run `gemini` and choose Login with Google.
+   - **GitHub Copilot:** run `copilot login`.
+   - **Cursor:** run `agent login`.
+   - **Or add a key in Settings → Keys:** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `COPILOT_GITHUB_TOKEN` or `CURSOR_API_KEY`.
+
+   `specloom doctor` lists every option and shows which one is active. Details: [Agent sign-in](../specs/signin.md).
 2. **Start a project → New idea**. Describe who uses it and what matters most; list the main features.
 3. Pick **Deploy to: This computer** and tick **I will choose the cloud later**.
 4. Harness **Simulated** shows the whole flow for free; **Claude Code** builds it for real.

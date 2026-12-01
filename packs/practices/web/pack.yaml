@@ -104,3 +104,13 @@ rules:
   - id: WEB-VIS-01
     title: Visual regression tests with Playwright screenshots
     check: { kind: contains, paths: ["*.spec.ts", "*.e2e.ts"], pattern: "toHaveScreenshot\\(" }
+  # reference (set automatically when the request names a reference system)
+  - id: WEB-REF-01
+    title: The build looks and works like the approved reference (visual check at 3 widths)
+    when: { options: [reference] }
+    gate: g.visual
+    check: { kind: gate, gate: g.visual }
+  - id: WEB-REF-02
+    title: The reference study is part of the spec
+    when: { options: [reference] }
+    check: { kind: exists, paths: ["docs/spec/reference/summary.md"] }

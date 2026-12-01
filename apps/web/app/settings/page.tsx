@@ -67,7 +67,8 @@ function Tenants() {
 }
 
 type StoredKey = { name: string; hint: string; updated_by: string; updated_at: string };
-const COMMON_KEYS = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"];
+const COMMON_KEYS = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CODEX_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
+  "COPILOT_GITHUB_TOKEN", "CURSOR_API_KEY"];
 
 /** Model and cloud keys typed here are sealed to the worker's public key: the API can store them, never read them. */
 function Keys() {
@@ -307,17 +308,39 @@ export default function Settings() {
             </table>
           </div>
           <div className="card">
-            <h2>AI harnesses</h2>
+            <h2>Coding agents and how to sign in</h2>
+            <p className="muted small">
+              Any one sign-in per agent is enough. <b>Token</b> options (a key or token added under Keys above) work
+              everywhere, including the Docker sandbox. <b>Sign-in on this computer</b> options reuse the agent&apos;s
+              own login (for example your Claude, ChatGPT, Google, GitHub or Cursor account) when agents run as local
+              processes on the same machine.
+            </p>
             <table className="tbl">
               <thead>
-                <tr><th>Harness</th><th>Status</th><th>Notes</th></tr>
+                <tr><th>Agent</th><th>Status</th><th>Sign-in options</th></tr>
               </thead>
               <tbody>
                 {meta.harnesses.map((h) => (
                   <tr key={h.id}>
-                    <td><b>{h.label}</b><div className="small muted"><code>{h.id}</code></div></td>
+                    <td>
+                      <b>{h.label}</b>
+                      <div className="small muted"><code>{h.id}</code>{h.experimental ? " · experimental adapter" : ""}</div>
+                    </td>
                     <td><span className={`badge ${h.available ? "passed" : "failed"}`}>{h.available ? "ready" : "not ready"}</span></td>
-                    <td className="small">{h.note}</td>
+                    <td className="small">
+                      {(h.signin ?? []).length === 0 ? h.note : (
+                        <ul style={{ margin: 0, paddingInlineStart: "1.1rem" }}>
+                          {(h.signin ?? []).map((m) => (
+                            <li key={m.id}>
+                              {m.ready ? "✅" : "▫️"} <b>{m.label}</b>{" "}
+                              <span className="muted">({m.kind === "token" ? "token" : "sign-in on this computer"}; {m.billing})</span>
+                              <br />
+                              {m.ready ? m.note : m.how}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

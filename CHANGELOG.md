@@ -36,6 +36,12 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
   Compose, Flutter, MAUI, serverless, event-driven, data pipelines, AI/RAG); deploy targets OpenShift, GKE, Cloud Run,
   Azure Container Apps and serverless on AWS/Azure/GCP; Jenkins and Bitbucket Pipelines templates.
 - Golden projects for the certified stacks and a weekly Conformance workflow; full role guides with checklists.
+- Learn from a reference system: point a request at your own (or permitted) live app or screenshots; a clean-room
+  study records every screen at three widths and drafts the spec from it; `g.visual` compares the deployed build and
+  lists what doesn't match (SSRF-guarded; `spec-loom[reference]`).
+- Every sign-in option per coding agent: Claude subscription token, API key, Bedrock, Vertex or the Claude Code login
+  on the computer; ChatGPT sign-in or API key for Codex; new experimental Gemini CLI, GitHub Copilot CLI and Cursor
+  CLI adapters with their logins and tokens. `specloom doctor` and Settings show which sign-in is active.
 ### Security
 - `SPECLOOM_AUTH` defaults to `token`; `none` needs `SPECLOOM_ALLOW_NO_AUTH=1` (no automatic admin).
 - The bootstrap token is single-use: the first sign-in exchanges it for a personal admin token.

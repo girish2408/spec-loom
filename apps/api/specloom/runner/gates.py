@@ -918,7 +918,69 @@ async def _practices(ctx: GateContext, emit: Emit) -> GateResult:
     return GateResult(True, head + ". All required rules pass. Report: docs/quality/practices.md")
 
 
+async def _reference_capture(ctx: GateContext, emit: Emit) -> GateResult:
+    """Study step: record what a visitor can see of the reference (clean room), at three widths."""
+    from .. import reference
+
+    urls = list(ctx.params.get("urls") or [])
+    images = None
+    if ctx.params.get("images"):
+        from ..config import get_settings
+
+        root = get_settings().sources_root
+        if root is not None:
+            candidate = Path(os.path.realpath(os.path.join(str(root), str(ctx.params["images"]))))
+            if str(candidate).startswith(os.path.realpath(str(root)) + os.sep) and candidate.is_dir():
+                images = candidate
+    for url in urls:
+        await emit("info", f"Studying {url} at 390, 768 and 1366 px (what a visitor can see)")
+    try:
+        data = await reference.study(ctx.product_dir, urls, images)
+    except reference.BlockedTarget as exc:
+        return GateResult(False, f"Reference refused: {exc}")
+    except Exception as exc:  # noqa: BLE001 - a browser that cannot start must explain itself
+        return GateResult(False, f"Could not study the reference: {exc}. Install a Chromium/Chrome browser on the "
+                                 "worker (or set SPECLOOM_CHROME) and the 'reference' extra: pip install "
+                                 "'spec-loom[reference]'")
+    await _commit_reports(ctx.product_dir, [f"{reference.CAPTURE_DIR}/**"], "docs: reference study (clean room)")
+    pages, shots = len(data["pages"]), sum(len(p["shots"]) for p in data["pages"])
+    if not pages and not data["uploaded"]:
+        return GateResult(False, "Nothing was captured from the reference")
+    return GateResult(True, f"Studied {pages} screen(s), {shots} screenshot(s)"
+                            f"{', plus ' + str(len(data['uploaded'])) + ' uploaded' if data['uploaded'] else ''}. "
+                            f"Brief: {reference.CAPTURE_DIR}/summary.md")
+
+
+async def _visual_check(ctx: GateContext, emit: Emit) -> GateResult:
+    """Compare the running build with the reference: structure (headings, navigation, actions, fields) and looks."""
+    from .. import reference
+
+    env = ctx.params.get("environment", "dev")
+    outputs = read_outputs(ctx.product_dir, env) or {}
+    url = outputs.get("web_url")
+    if ctx.simulated:
+        return GateResult(True, "Visual check skipped (simulated run: nothing is running)")
+    if not url:
+        return GateResult(False, f"No web_url in deploy/{env}/outputs.json to compare with the reference")
+    await emit("info", f"Comparing {url} with the reference at 390, 768 and 1366 px")
+    try:
+        result = await reference.check(ctx.product_dir, url)
+    except Exception as exc:  # noqa: BLE001
+        return GateResult(False, f"Visual check could not run: {exc}")
+    await _commit_reports(ctx.product_dir, [reference.REPORT_MD, reference.REPORT_JSON, "docs/quality/visual-check/**"],
+                          f"quality: visual check against the reference ({env})")
+    head = f"Matches the reference {round(result['score'] * 100)}% (pass mark {round(result['threshold'] * 100)}%)"
+    gaps = [f"- `{p['path']}`: {m}" for p in result["pages"] for m in p["missing"]][:25]
+    if result["passed"]:
+        return GateResult(True, head + ". Report: " + reference.REPORT_MD)
+    if not ctx.params.get("enforce", True):
+        return GateResult(True, head + " — report only (reference_check=report):\n" + "\n".join(gaps))
+    return GateResult(False, head + ". What doesn't match yet:\n" + "\n".join(gaps))
+
+
 _GATES = {
+    "reference_capture": _reference_capture,
+    "visual_check": _visual_check,
     "eol": _eol,
     "practices": _practices,
     "spec_consistency": _spec_consistency,

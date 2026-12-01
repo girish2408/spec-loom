@@ -40,6 +40,8 @@ nav:
       - Trust in output: specs/trust.md
       - Delivery leaders: specs/delivery.md
       - Best practices: specs/practices.md
+      - Reference systems: specs/reference.md
+      - Agent sign-in: specs/signin.md
   - Releasing: releasing.md
   - Versioning: versioning.md
   - Framework changelog: framework-changelog.md

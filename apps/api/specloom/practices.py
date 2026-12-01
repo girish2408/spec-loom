@@ -31,7 +31,7 @@ CHECK_KINDS: dict[str, tuple[str, ...]] = {
     "gate": ("gate",),              # passes when that gate passed in this run (ZAP, k6, contract tests, ...)
 }
 GATES = {"g.practices", "g.security", "g.tests", "g.perf", "g.dast", "g.contract", "g.infra_policy", "g.trace",
-         "g.infra_verify", "g.live", "g.test_integrity",
+         "g.infra_verify", "g.live", "g.test_integrity", "g.visual", "g.reference",
          "g.eol", "g.review", "g.regression"}
 SKIP_DIRS = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", ".next", "target", "Pods",
              ".dart_tool", ".gradle", "__pycache__"}
@@ -187,6 +187,8 @@ def scope_for(intake: Any, stack: dict[str, Any], lanes: list[str], task: str | 
     if platforms & {"api"}:
         layers.add("backend")
     options = set(get_("practice_options", []) or [])
+    if get_("reference_urls", None):
+        options.add("reference")
     locales = ((org or {}).get("standards") or {}).get("locales") or []
     if any(str(x).split("-")[0] in RTL for x in locales):
         options.add("rtl")

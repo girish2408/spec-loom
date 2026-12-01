@@ -55,6 +55,10 @@ export default function NewProject() {
   const [description, setDescription] = useState("");
   const [platforms, setPlatforms] = useState<string[]>(["web", "api"]);
   const [practiceOptions, setPracticeOptions] = useState<string[]>([]);
+  const [referenceUrls, setReferenceUrls] = useState("");
+  const [referencePermission, setReferencePermission] = useState(false);
+  const [referenceCheck, setReferenceCheck] = useState<"enforce" | "report">("enforce");
+  const refList = referenceUrls.split(/\s+/).map((u) => u.trim()).filter(Boolean);
   const [featuresText, setFeaturesText] = useState("");
   const [stack, setStack] = useState("standard");
   const [guardrails, setGuardrails] = useState("default-secure");
@@ -143,6 +147,9 @@ export default function NewProject() {
     budget_usd: budget,
     deploy_target: deployTarget,
     practice_options: practiceOptions,
+    reference_urls: refList,
+    reference_permission: referencePermission,
+    reference_check: referenceCheck,
     region: region.trim() || null,
     guidelines_text: guidelines,
     guidelines_name: guidelinesName,
@@ -447,6 +454,33 @@ export default function NewProject() {
             </div>
             {door !== "change" && (
               <div className="field">
+                <span style={{ fontWeight: 600, fontSize: "0.88rem" }}>Learn from an existing system (optional)</span>
+                <textarea rows={2} value={referenceUrls} onChange={(e) => setReferenceUrls(e.target.value)}
+                  placeholder="https://old-app.yourcompany.com  (one address per line, up to 5)" />
+                <small>
+                  SpecLoom opens it like a visitor (nothing behind a login, no source code), records every screen at phone,
+                  tablet and desktop width, drafts the spec from it for you to approve, and after deploying checks that the
+                  new app has the same screens, actions and fields.
+                </small>
+                {refList.length > 0 && (
+                  <>
+                    <label className="row" style={{ gap: 8, alignItems: "flex-start" }}>
+                      <input type="checkbox" checked={referencePermission} onChange={(e) => setReferencePermission(e.target.checked)} />
+                      <span>We own this system, or have written permission to study it. (SpecLoom does not recreate other people&apos;s products.)</span>
+                    </label>
+                    <label className="row" style={{ gap: 8 }}>
+                      <span>If the new app doesn&apos;t match:</span>
+                      <select value={referenceCheck} onChange={(e) => setReferenceCheck(e.target.value as "enforce" | "report")}>
+                        <option value="enforce">send it back to be fixed</option>
+                        <option value="report">just report the differences</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+              </div>
+            )}
+            {door !== "change" && (
+              <div className="field">
                 <span style={{ fontWeight: 600, fontSize: "0.88rem" }}>What the product needs (turns on the matching best-practice checks)</span>
                 <div className="choices" style={{ marginTop: "0.3rem" }}>
                   {PRACTICE_OPTIONS.map(([id, label]) => (
@@ -531,7 +565,13 @@ export default function NewProject() {
                   </option>
                 ))}
               </select>
-              <small>{selectedHarness?.note}. Simulated shows the whole flow for free; a real harness builds and deploys for real.</small>
+              <small>{selectedHarness?.note}. Simulated shows the whole flow for free; a real agent builds and deploys for real.</small>
+              {selectedHarness && (selectedHarness.signin ?? []).length > 0 && !selectedHarness.available && (
+                <small>
+                  Ways to sign in: {(selectedHarness.signin ?? []).map((m) => m.label).join(" · ")}. Set one up in{" "}
+                  <a href="/settings">Settings</a>.
+                </small>
+              )}
             </label>
 
             <details>

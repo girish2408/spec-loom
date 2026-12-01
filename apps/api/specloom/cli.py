@@ -211,14 +211,29 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         stored = secrets_store.names()
     except Exception:  # noqa: BLE001 - doctor must not crash
         stored = []
-    key = any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY")) or any(
-        k in stored for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY"))
-    checks.append(("A model key", key, "add one in the portal: Settings → Keys" if not key else "found"))
+    from . import signin
+
+    for k in stored:  # keys sealed in Settings → Keys count as set
+        os.environ.setdefault(k, "(sealed)")
+    agents = []
+    for st in signin.overview():
+        if st["harness"] == "generic":
+            continue
+        active = next((m for m in st["methods"] if m["ready"]), None)
+        agents.append((st["harness"], active))
+    key = any(a for _, a in agents)
+    checks.append(("An agent signed in", key, ", ".join(f"{h}: {a['label']}" for h, a in agents if a)
+                   or "none yet — see the options below"))
     width = max(len(c[0]) for c in checks)
     for name, ok, note in checks:
         print(f"{'✓' if ok else '✗'} {name.ljust(width)}  {note}")
+    print("\nSign-in options per coding agent (any one is enough):")
+    for st in signin.overview():
+        print(f"  {st['harness']}")
+        for m in st["methods"]:
+            print(f"    {'✓' if m['ready'] else '·'} {m['label']}: {m['note'] if m['ready'] else m['how']}")
     _ = values
-    return 0 if all(ok for name, ok, _ in checks if name not in (f"Port {args.port} free", "A model key")) else 1
+    return 0 if all(ok for name, ok, _ in checks if name not in (f"Port {args.port} free", "An agent signed in")) else 1
 
 
 def cmd_stack(args: argparse.Namespace) -> int:

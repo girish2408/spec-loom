@@ -57,6 +57,12 @@ class Intake(BaseModel):
     # turns on optional practice rules (practices.md): public, pwa, offline, events, ai, gitops, multi-tenant, pii,
     # payments, feature-flags, chaos
     practice_options: list[str] = Field(default_factory=list, max_length=20)
+    # A system to learn from (docs/specs/reference.md): your own or your client's live app and/or screenshots. The
+    # Study step records only what a visitor can see; the spec is drafted from it; a visual check compares the build.
+    reference_urls: list[str] = Field(default_factory=list, max_length=5)
+    reference_images: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    reference_permission: bool = False  # "we own this system or have written permission to study it"
+    reference_check: Literal["enforce", "report"] = "enforce"
     affected_lanes: list[str] = Field(default_factory=list)
     cr_ref: str | None = Field(default=None, pattern=r"^CR-\d{3,}$")  # a raised change request this run delivers
 
@@ -73,13 +79,31 @@ class Intake(BaseModel):
             raise ValueError("At most 60 features per run; split the product into releases")
         return cleaned
 
+    @field_validator("reference_urls")
+    @classmethod
+    def _clean_reference(cls, value: list[str]) -> list[str]:
+        out = []
+        for url in value:
+            url = url.strip()
+            if not re.match(r"^https?://[^\s/$.?#][^\s]*$", url, re.I):
+                raise ValueError(f"Reference '{url[:80]}' is not an http(s) address")
+            out.append(url)
+        return out
+
     @field_validator("practice_options")
     @classmethod
     def _clean_options(cls, value: list[str]) -> list[str]:
-        bad = [v for v in value if v not in PRACTICE_OPTIONS]
+        bad = [v for v in value if v not in PRACTICE_OPTIONS or v == "reference"]
         if bad:
             raise ValueError(f"Unknown practice options {bad}; choose from {', '.join(sorted(PRACTICE_OPTIONS))}")
         return sorted(set(value))
+
+    @model_validator(mode="after")
+    def _reference_needs_permission(self) -> Intake:
+        if (self.reference_urls or self.reference_images) and not self.reference_permission:
+            raise ValueError("Confirm that you own the reference system or have permission to study it "
+                             "(reference_permission). SpecLoom does not recreate other people's products.")
+        return self
 
     @model_validator(mode="after")
     def _door_rules(self) -> Intake:

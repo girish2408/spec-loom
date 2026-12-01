@@ -363,6 +363,7 @@ def _graph_new(intake: Intake, stack: dict, org: dict, env: dict[str, Any]) -> l
     n: list[NodeSpec] = []
     rules = _guidelines(n, intake)
 
+    reference_study(n, intake)
     # ---- Business (W0-W1)
     n.append(_agent("T01", "t01.clarify", "Clarify requirement + assumptions", 0, "business", "business-analyst", [],
                     [f"{SPEC}/intake.md", f"{SPEC}/assumptions.md"],
@@ -771,6 +772,7 @@ def compile_graph(
     else:
         nodes = _graph_adopt(intake, stack, org, env)
     external_waits(nodes, intake)
+    reference_wiring(nodes, intake)
     practice_gates(nodes, intake)
     human_lanes(nodes, intake)
     platform_templates(nodes, org, intake.deploy_target)
@@ -806,6 +808,45 @@ def external_waits(nodes: list[NodeSpec], intake: Intake) -> None:
     target = next((n for p in RELEASE_POINTS for n in nodes if n.key == p), None)
     if target is not None:
         target.depends_on = [*target.depends_on, *keys]
+
+
+REFERENCE_BRIEF = (" A reference system was studied (clean room): read docs/spec/reference/summary.md and the screenshots "
+                   "in docs/spec/reference/screens/. Cover every reference screen, flow, action and form field unless "
+                   "the request says otherwise; write deliberate differences down. Use the product's own name, logo "
+                   "and images — never copy the reference's branding.")
+
+
+def reference_study(nodes: list[NodeSpec], intake: Intake) -> list[str]:
+    """Study step (reference.md): capture what a visitor can see of the reference before anything is specified."""
+    if not (intake.reference_urls or intake.reference_images):
+        return []
+    nodes.append(_gate("g.reference", "Study the reference (what a visitor can see, at 3 widths)", 0, [],
+                       "reference_capture", urls=list(intake.reference_urls), images=intake.reference_images,
+                       max_loops=1))
+    return ["g.reference"]
+
+
+def reference_wiring(nodes: list[NodeSpec], intake: Intake) -> None:
+    """Spec tasks read the study; after the first deployment the build is compared with the reference."""
+    if not (intake.reference_urls or intake.reference_images):
+        return
+    for node in nodes:
+        if node.params.get("playbook") in ("T01", "T03", "T04", "T10") and "g.reference" not in node.depends_on:
+            node.depends_on = [*node.depends_on, "g.reference"]
+            node.instructions = (node.instructions or "") + REFERENCE_BRIEF
+    web = [n.key for n in nodes if n.handler == "agent" and n.lane == "web" and n.params.get("playbook") == "build"]
+    live = next((n for n in nodes if n.key.startswith("g.dast.")), None) or \
+        next((n for n in nodes if n.key.startswith("g.live.")), None)
+    if not intake.reference_urls or not web or live is None:
+        return
+    env = live.params.get("environment", "dev")
+    gate = _gate(f"g.visual.{env}", f"Looks and works like the reference · {env}", live.wave, [live.key],
+                 "visual_check", environment=env, enforce=intake.reference_check == "enforce", fix_targets=web,
+                 max_loops=FIX_LOOPS)
+    nodes.append(gate)
+    for node in nodes:  # whatever waited on the scan now also waits on the visual check
+        if node.key != gate.key and live.key in node.depends_on and node.key != live.key:
+            node.depends_on = [*node.depends_on, gate.key]
 
 
 def practice_gates(nodes: list[NodeSpec], intake: Intake) -> None:

@@ -30,9 +30,13 @@ def capabilities() -> dict:
     return worker_caps(os.environ.get("SPECLOOM_EMBEDDED_WORKER", "1") == "1")
 
 
-HARNESS_KEYS = {"claude_code": ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
-                                 "CLAUDE_CODE_USE_VERTEX"],
-                "codex": ["OPENAI_API_KEY"], "generic": ["GENERIC_API_KEY", "GENERIC_BASE_URL"]}
+def _harness_keys() -> dict[str, list[str]]:
+    from . import signin
+
+    return {h: signin.env_names(h) for h in signin.METHODS}
+
+
+HARNESS_KEYS = _harness_keys()
 
 
 def create_project(intake: Intake, actor: str = "local-admin", tenant: str = "default") -> dict[str, Any]:
