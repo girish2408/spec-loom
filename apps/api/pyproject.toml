@@ -1,6 +1,6 @@
 [project]
 name = "spec-loom"
-version = "0.6.0"
+version = "0.7.0"
 license = "Apache-2.0"
 description = "SpecLoom: spec-driven, autonomous, governed SDLC — idea to deployed product, on any harness and any cloud"
 readme = "README-pypi.md"

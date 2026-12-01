@@ -1,8 +1,8 @@
 name: Release
 
-# Push a tag like v0.6.0 to publish: Docker images to GHCR, `spec-loom` to PyPI and npm, and a GitHub release.
-# One-time setup (see docs/releasing.md): PyPI trusted publisher for this workflow, NPM_TOKEN secret, and make the
-# two GHCR packages public after the first run.
+# Push a tag like v0.7.0 to publish: a GitHub release with the wheel (always), Docker images to GHCR, and — once switched
+# on — PyPI and npm. PyPI needs a trusted publisher and the repository variable PUBLISH_PYPI=true; npm needs the
+# NPM_TOKEN secret and PUBLISH_NPM=true (docs/releasing.md). Until then those two steps are skipped, not failed.
 on:
   push:
     tags: ["v*.*.*"]
@@ -114,8 +114,11 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         if: github.event_name == 'push'
         with: { subject-path: "apps/api/dist/*" }
+      - name: PyPI not switched on yet
+        if: github.event_name == 'push' && vars.PUBLISH_PYPI != 'true'
+        run: echo "::notice::Skipping PyPI (set the repository variable PUBLISH_PYPI=true after adding the trusted publisher). The wheel is attached to the GitHub release."
       - uses: pypa/gh-action-pypi-publish@release/v1
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && vars.PUBLISH_PYPI == 'true'
         with:
           packages-dir: apps/api/dist
           attestations: true   # PEP 740 signed attestations, verifiable on PyPI
@@ -138,7 +141,7 @@ jobs:
           node-version: "22"
           registry-url: https://registry.npmjs.org
       - run: npm test
-      - run: npm publish --provenance --access public ${{ github.event_name == 'push' && '' || '--dry-run' }}
+      - run: npm publish --provenance --access public ${{ (github.event_name == 'push' && vars.PUBLISH_NPM == 'true') && '' || '--dry-run' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -158,5 +161,11 @@ jobs:
           files: dist/*
           generate_release_notes: true
           body: |
-            Install: `pip install spec-loom==${{ needs.versions.outputs.version }}` then `specloom start`,
-            or `npx spec-loom@${{ needs.versions.outputs.version }} up`.
+            **Install** (Python 3.11+, Docker Desktop recommended):
+            ```bash
+            python3 -m venv ~/specloom-env && source ~/specloom-env/bin/activate
+            pip install "https://github.com/${{ github.repository }}/releases/download/v${{ needs.versions.outputs.version }}/spec_loom-${{ needs.versions.outputs.version }}-py3-none-any.whl"
+            specloom init && specloom start
+            ```
+            Then follow "Your first project" in the README. Verify the wheel:
+            `gh attestation verify spec_loom-${{ needs.versions.outputs.version }}-py3-none-any.whl --repo ${{ github.repository }}`.

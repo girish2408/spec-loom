@@ -2,17 +2,18 @@
 
 You need Docker running (Docker Desktop on macOS/Windows) and 8 GB of free memory.
 
-## Option A — npm (no Python needed)
+## Option A — pip from the latest release (recommended)
+```bash
+python3 -m venv ~/specloom-env && source ~/specloom-env/bin/activate
+pip install "https://github.com/girish2408/spec-loom/releases/download/v0.7.0/spec_loom-0.7.0-py3-none-any.whl"
+specloom init           # writes ~/.specloom/.env with a single-use setup token and builds the sandbox image
+specloom start          # opens the portal and signs you in
+```
+(Once SpecLoom is on PyPI: `pipx install spec-loom`.)
+
+## Option B — npm (after the npm release; no Python needed)
 ```bash
 npx spec-loom up        # pulls the images, writes ~/.specloom/.env, prints a one-time sign-in link
-```
-
-## Option B — pip
-```bash
-pip install spec-loom
-specloom init           # writes ~/.specloom/.env with a single-use setup token
-specloom sandbox build  # builds the locked-down image the agents run in
-specloom start          # opens the portal and signs you in
 ```
 
 ## Option C — from source
@@ -22,7 +23,7 @@ cp .env.example .env    # set SPECLOOM_BOOTSTRAP_ADMIN_TOKEN and SPECLOOM_SECRET
 docker compose up --build
 ```
 Open <http://localhost:3000> and paste the setup token. It is **single-use**: SpecLoom swaps it for your personal
-admin token, which the browser keeps. Create tokens for colleagues in **Settings → Access**.
+admin token, which the browser keeps. Create tokens for colleagues in **Settings → Access tokens**.
 
 ## Your first product
 1. **Sign in a coding agent.** Any one of these is enough:

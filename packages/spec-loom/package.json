@@ -1,6 +1,6 @@
 {
   "name": "spec-loom",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "SpecLoom: spec-driven, autonomous, governed SDLC \u2014 run it on any machine with Docker: npx spec-loom up",
   "bin": {
     "specloom": "bin/specloom.js",
