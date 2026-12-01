@@ -6,6 +6,8 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 ### Fixed
+- Agents that print a very long output line (a whole document in one tool call, e.g. the UX spec or threat model)
+  no longer crash the task with "Separator is not found, and chunk exceed the limit".
 - Run page: a failed run says which task failed and why (its result and last errors) at the top, and clicking a
   task scrolls to its details instead of opening them off-screen below the board.
 - A rejected key or expired login stops the task at once with how to fix it (Settings → Keys), instead of retrying

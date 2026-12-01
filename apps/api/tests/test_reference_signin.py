@@ -201,3 +201,25 @@ def test_wrong_kind_of_claude_credential_is_caught(monkeypatch):
     assert "Settings → Keys" in (signin_error("Invalid API key · Fix external API key") or "")
     assert "credit" in (signin_error("Your credit balance is too low to access the API") or "")
     assert signin_error("tests failed: 3 errors") is None
+
+
+def test_sandbox_reads_huge_single_line_output(tmp_path, monkeypatch):
+    """Claude Code prints a whole file in one stream-json line; >64 KiB used to crash with
+    'Separator is not found, and chunk exceed the limit' (T04 UX, T06 threat model)."""
+    import sys
+
+    from specloom import sandbox
+
+    monkeypatch.setenv("SPECLOOM_SANDBOX", "local")
+    sb = sandbox.get_sandbox()
+    seen: list[int] = []
+
+    async def on_line(line: str) -> None:
+        seen.append(len(line))
+
+    script = "import sys; sys.stdout.write('x' * 3_000_000 + '\\n'); print('after'); sys.stdout.write('tail')"
+    code, out = asyncio.run(sb.run([sys.executable, "-c", script], tmp_path, env_names=[], timeout=60,
+                                   on_line=on_line, label="t"))
+    assert code == 0
+    assert seen == [3_000_000, 5, 4]
+    assert "after" in out and "tail" in out and "[truncated]" in out
