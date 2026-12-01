@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from .base import HarnessAdapter, TaskEnvelope, TaskResult, render_prompt
-from .cli import ClaudeCodeHarness, CodexHarness
+from .cli import ClaudeCodeHarness, CodexHarness, CopilotHarness, CursorHarness, GeminiHarness
 from .generic import GenericHarness
 from .simulated import SimulatedHarness
 
 _REGISTRY: dict[str, HarnessAdapter] = {
-    h.id: h for h in (SimulatedHarness(), ClaudeCodeHarness(), CodexHarness(), GenericHarness())
+    h.id: h for h in (SimulatedHarness(), ClaudeCodeHarness(), CodexHarness(), GeminiHarness(), CopilotHarness(),
+                      CursorHarness(), GenericHarness())
 }
 
 
@@ -22,7 +23,11 @@ def list_harnesses() -> list[dict[str, object]]:
     out = []
     for h in _REGISTRY.values():
         ok, note = h.available()
-        out.append({"id": h.id, "label": h.label, "available": ok, "note": note})
+        from .. import signin
+
+        out.append({"id": h.id, "label": h.label, "available": ok, "note": note,
+                    "experimental": bool(getattr(h, "experimental", False)),
+                    "signin": signin.status(h.id)["methods"] if h.id in signin.METHODS else []})
     return out
 
 

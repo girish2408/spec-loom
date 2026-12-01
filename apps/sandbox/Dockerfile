@@ -27,7 +27,9 @@ RUN install -m 0755 -d /etc/apt/keyrings \
  && rm -rf /var/lib/apt/lists/*
 
 # Coding agents + deploy/verify tools
-RUN npm install -g @anthropic-ai/claude-code @openai/codex @railway/cli eas-cli && npm cache clean --force
+RUN npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli@0.71.1 @github/copilot@1.0.117 \
+    @railway/cli eas-cli && npm cache clean --force
+# Cursor CLI ships only through an install script, so it is not baked in: use it with local agents (docs/specs/signin.md).
 RUN pip3 install --no-cache-dir --break-system-packages checkov schemathesis pytest ruff semgrep "bandit[sarif]" pip-audit
 # SAST/SCA/secrets/SBOM/Dockerfile linters as static binaries (amd64 + arm64). Each download is checked against the
 # release's published SHA-256 before it is installed. Never pin Trivy 0.69.4-0.69.6 (CVE-2026-33634 supply-chain attack).

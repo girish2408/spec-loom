@@ -1,6 +1,9 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
-export type Harness = { id: string; label: string; available: boolean; note: string };
+export type SignInMethod = { id: string; label: string; kind: "token" | "login"; ready: boolean; note: string; how: string;
+  billing: string; env: string[]; works_in_docker: boolean };
+export type Harness = { id: string; label: string; available: boolean; note: string; experimental?: boolean;
+  signin?: SignInMethod[] };
 export type Meta = {
   version: string;
   workspace_root: string;

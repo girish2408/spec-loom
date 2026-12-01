@@ -1,4 +1,5 @@
-"""CLI-based harnesses: Claude Code (headless) and OpenAI Codex (exec mode). Both run inside the task sandbox."""
+"""CLI-based harnesses: Claude Code, OpenAI Codex, Gemini CLI, GitHub Copilot CLI and Cursor CLI, run headless inside
+the task sandbox. Every sign-in option each agent supports is described in specloom/signin.py."""
 
 from __future__ import annotations
 
@@ -43,15 +44,11 @@ class ClaudeCodeHarness:
     label = "Claude Code (headless)"
 
     def available(self) -> tuple[bool, str]:
+        from .. import signin
+
         if not _cli_available("claude"):
             return False, "`claude` CLI not installed (use the sandbox image or install it on the worker)"
-        if os.environ.get("CLAUDE_CODE_USE_BEDROCK"):
-            return True, "Ready (via Amazon Bedrock)"
-        if os.environ.get("CLAUDE_CODE_USE_VERTEX"):
-            return True, "Ready (via Google Vertex AI)"
-        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")):
-            return False, "Set ANTHROPIC_API_KEY, or CLAUDE_CODE_USE_BEDROCK / CLAUDE_CODE_USE_VERTEX, in .env"
-        return True, "Ready"
+        return signin.first_ready(self.id)
 
     def _model(self, tier: str) -> str | None:
         return os.environ.get(f"CLAUDE_MODEL_{tier.upper()}") or os.environ.get("CLAUDE_MODEL")
@@ -125,11 +122,11 @@ class CodexHarness:
     label = "OpenAI Codex (exec)"
 
     def available(self) -> tuple[bool, str]:
+        from .. import signin
+
         if not _cli_available("codex"):
             return False, "`codex` CLI not installed (use the sandbox image or install it on the worker)"
-        if not os.environ.get("OPENAI_API_KEY"):
-            return False, "Set OPENAI_API_KEY in .env"
-        return True, "Ready"
+        return signin.first_ready(self.id)
 
     async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult:
         sandbox = get_sandbox()
@@ -166,3 +163,92 @@ class CodexHarness:
                     + tout * float(os.environ.get("CODEX_PRICE_OUT_PER_MTOK", "0"))) / 1e6
         summary = state["text"] or (out[-1500:] if code else f"exit code {code}")
         return TaskResult(ok=code == 0, summary=summary[:4000], cost_usd=cost)
+
+
+class _PromptCliHarness:
+    """Shared runner for agents with a one-shot headless mode (`<cli> -p "<prompt>" …`) and JSON or text output.
+
+    Added from each vendor's documented headless flags; marked experimental until run live in SpecLoom's own
+    benchmark (benchmarks/run.py --harness <id>)."""
+
+    id = ""
+    label = ""
+    cli = ""
+    model_env = ""
+    experimental = True
+
+    def available(self) -> tuple[bool, str]:
+        from .. import signin
+
+        if not _cli_available(self.cli):
+            return False, f"`{self.cli}` CLI not installed on the worker"
+        ok, note = signin.first_ready(self.id)
+        return ok, note + (" · experimental adapter" if ok and self.experimental else "")
+
+    def argv(self, prompt: str, model: str | None, task: TaskEnvelope, visible: list[str]) -> list[str]:
+        raise NotImplementedError
+
+    def _model(self, task: TaskEnvelope) -> str | None:
+        return ((task.params or {}).get("model_pin") or os.environ.get(f"{self.model_env}_{task.tier.upper()}")
+                or os.environ.get(self.model_env))
+
+    async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult:
+        sandbox = get_sandbox()
+        mounts = _mounts(task)
+        visible = [sandbox.visible(Path(p), workdir, mounts) for p in task.extra_dirs]
+        argv = self.argv(render_prompt(task, visible_dirs=visible), self._model(task), task, visible)
+        state: dict[str, Any] = {"text": ""}
+
+        async def on_line(line: str) -> None:
+            text = line.strip()
+            try:
+                msg = json.loads(text)
+                text = str(msg.get("response") or msg.get("result") or msg.get("text") or "")
+            except (json.JSONDecodeError, AttributeError):
+                pass
+            if text:
+                state["text"] = text
+                await emit("info", text[:600])
+
+        code, out = await sandbox.run(argv, workdir, env_names=model_env(self.id) + task.credentials, mounts=mounts,
+                                      docker=_docker(task), tenant=task.tenant,
+                                      timeout=TIMEOUT_S, on_line=on_line, label=task.node_key)
+        ok = code == 0
+        summary = state["text"] or (out[-1500:] if not ok else f"exit code {code}")
+        return TaskResult(ok=ok, summary=summary[:4000], cost_usd=0.0)
+
+
+class GeminiHarness(_PromptCliHarness):
+    id, label, cli, model_env = "gemini", "Gemini CLI (headless)", "gemini", "GEMINI_MODEL"
+
+    def argv(self, prompt: str, model: str | None, task: TaskEnvelope, visible: list[str]) -> list[str]:
+        argv = ["gemini", "-p", prompt, "--approval-mode", "yolo", "--output-format", "json"]
+        if model:
+            argv += ["-m", model]
+        if visible:
+            argv += ["--include-directories", ",".join(visible)]
+        return argv
+
+
+class CopilotHarness(_PromptCliHarness):
+    id, label, cli, model_env = "copilot", "GitHub Copilot CLI (programmatic)", "copilot", "COPILOT_MODEL"
+
+    def argv(self, prompt: str, model: str | None, task: TaskEnvelope, visible: list[str]) -> list[str]:
+        argv = ["copilot", "-p", prompt, "-s", "--allow-all-tools", "--no-ask-user"]
+        for d in visible:
+            argv += ["--add-dir", d]
+        for rule in guard_rules(task):  # deny rules win over --allow-all-tools
+            argv += ["--deny-tool", f"shell({rule})"]
+        if model:
+            argv += ["--model", model]
+        return argv
+
+
+class CursorHarness(_PromptCliHarness):
+    id, label, cli, model_env = "cursor", "Cursor CLI (headless)", "agent", "CURSOR_MODEL"
+
+    def argv(self, prompt: str, model: str | None, task: TaskEnvelope, visible: list[str]) -> list[str]:
+        argv = ["agent", "-p", "--force", "--output-format", "text"]
+        if model:
+            argv += ["--model", model]
+        return [*argv, prompt]
