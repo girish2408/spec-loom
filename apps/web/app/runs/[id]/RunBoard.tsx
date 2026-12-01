@@ -27,8 +27,32 @@ function Badge({ status }: { status: string }) {
   );
 }
 
-function Guidance({ detail }: { detail: RunDetail }) {
+function Guidance({ detail, events, onShow }: { detail: RunDetail; events: LogEvent[]; onShow: (key: string) => void }) {
   const s = detail.run.status;
+  const failed = detail.nodes.filter((n) => n.status === "failed");
+  if (failed.length > 0 && (s === "failed" || s === "paused" || s === "interrupted")) {
+    return (
+      <div className="alert alert-err" role="alert">
+        <b>{failed.length === 1 ? "This task failed" : `${failed.length} tasks failed`}.</b> Fix the cause below, then press{" "}
+        <b>Resume</b> (work that passed is kept).
+        {failed.slice(0, 3).map((n) => {
+          const errs = events.filter((e) => e.node_key === n.key && (e.level === "error" || e.level === "warn")).slice(-6);
+          return (
+            <div key={n.key} style={{ marginTop: "0.6rem" }}>
+              <div className="row" style={{ gap: 8 }}>
+                <b>{n.title}</b> <code className="small">{n.key}</code>
+                <button className="btn" onClick={() => onShow(n.key)}>Show details</button>
+              </div>
+              <pre style={{ whiteSpace: "pre-wrap", margin: "0.35rem 0 0", maxHeight: 260, overflow: "auto" }}>
+                {(n.summary || "No result was recorded.").trim()}
+                {errs.length > 0 ? "\n\nLast errors in the log:\n" + errs.map((e) => `• ${e.message}`).join("\n") : ""}
+              </pre>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   const pending = detail.approvals.filter((a) => a.status === "pending").length;
   const text: Record<string, string> = {
     draft: "The plan is ready. Review the board below, then press Start run.",
@@ -60,6 +84,12 @@ export default function RunBoard() {
   const [busy, setBusy] = useState(false);
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  // Selecting a card opens its details below the board: bring them into view (scrollIntoView, not #anchors).
+  const show = useCallback((key: string) => {
+    setSelected(key);
+    window.setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -255,7 +285,7 @@ export default function RunBoard() {
 
       {error && <div className="alert alert-err">{error}</div>}
       {crOpen && <RaiseCr runId={detail.run.id} onClose={() => setCrOpen(false)} />}
-      <Guidance detail={detail} />
+      <Guidance detail={detail} events={events} onShow={show} />
 
       {deployment?.deployed && <DeploymentPanel runId={detail.run.id} deployment={deployment} />}
 
@@ -309,7 +339,7 @@ export default function RunBoard() {
               </span>
             </h4>
             {items.map((n) => (
-              <button key={n.key} className={`node ${n.status} ${selected === n.key ? "sel" : ""}`} onClick={() => setSelected(selected === n.key ? null : n.key)}>
+              <button key={n.key} className={`node ${n.status} ${selected === n.key ? "sel" : ""}`} onClick={() => (selected === n.key ? setSelected(null) : show(n.key))}>
                 <div className="t">{n.title}</div>
                 <div className="m">
                   <Badge status={n.status} />
@@ -324,7 +354,7 @@ export default function RunBoard() {
         ))}
       </div>
 
-      <div className="grid grid-2" style={{ alignItems: "start" }}>
+      <div className="grid grid-2" style={{ alignItems: "start" }} ref={detailRef}>
         <div className="card">
           {node ? (
             <div className="stack">
@@ -332,6 +362,12 @@ export default function RunBoard() {
                 <h2 style={{ margin: 0 }}>{node.title}</h2>
                 <Badge status={node.status} />
               </div>
+              {node.status === "failed" && (
+                <div className="alert alert-err">
+                  <b>Why it failed</b>
+                  <pre style={{ whiteSpace: "pre-wrap", margin: "0.35rem 0 0" }}>{(node.summary || "No result was recorded — see the live log on the right.").trim()}</pre>
+                </div>
+              )}
               <table className="tbl">
                 <tbody>
                   <tr><th>Key</th><td><code>{node.key}</code></td></tr>
@@ -363,7 +399,7 @@ export default function RunBoard() {
                   <pre style={{ whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto" }}>{node.instructions}</pre>
                 </details>
               )}
-              {node.summary && (
+              {node.summary && node.status !== "failed" && (
                 <div>
                   <b>Result</b>
                   <pre style={{ whiteSpace: "pre-wrap" }}>{node.summary}</pre>

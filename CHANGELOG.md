@@ -5,6 +5,9 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 [docs/framework-changelog.md](docs/framework-changelog.md).
 
 ## [Unreleased]
+### Fixed
+- Run page: a failed run says which task failed and why (its result and last errors) at the top, and clicking a
+  task scrolls to its details instead of opening them off-screen below the board.
 
 ## [0.7.0] - 2026-12-01
 ### Added
