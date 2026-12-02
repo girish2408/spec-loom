@@ -9,6 +9,12 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 - Change a run's AI budget: **Change** under Spend on the run page (or `POST /runs/{id}/budget`); never below what is
   spent, recorded with who, from, to and why in the ledger and the audit log. A run stopped on the budget says so.
 ### Fixed
+- Fix loops no longer re-run every finished task downstream: those tasks are put on hold and re-run only if a file
+  they read actually changed (input fingerprints); otherwise they keep their result. In a real run, two fix loops
+  re-ran the whole spec phase three times and used the budget.
+- Claude Code model tiers route by default (frontier → Opus, standard → Sonnet, cheap → Haiku) instead of every task
+  using the CLI's default, usually the most expensive model. `CLAUDE_MODEL_<TIER>` overrides;
+  `SPECLOOM_CLAUDE_TIERS=off` restores the old behaviour.
 - `specloom signin` (and `specloom start`) always print a working sign-in link: after the single-use setup token is
   spent they create a fresh admin token on this computer (older local sign-in tokens are revoked). Before, a new
   browser tab after a restart left a single-user install with no way back in.

@@ -166,3 +166,58 @@ def test_budget_can_be_raised_and_is_recorded(isolated_env):
         assert client.get(f"/runs/{run_id}").json()["run"]["budget_usd"] == 60
         entries = [e for e in governance.entries(product) if "budget" in e["title"]]
         assert entries and entries[-1]["detail"]["reason"] == "UX and threat model need more"
+
+
+def test_fix_loop_reruns_downstream_only_when_their_inputs_changed(isolated_env):
+    """Reported while testing: every fix loop re-ran the whole spec phase (BRD, stories, UX, architecture, …)."""
+    from sqlalchemy import select
+
+    from specloom import evidence
+    from specloom.db import session_scope
+    from specloom.models import Node
+    from specloom.runner.engine import RunManager
+
+    with TestClient(app) as client:
+        created = client.post("/projects", json=NEW).json()
+    run_id, product = created["run_id"], Path(created["workspace_path"])
+    spec = product / "docs" / "spec"
+    spec.mkdir(parents=True, exist_ok=True)
+    for name in ("intake.md", "brd.md", "nfr.md", "assumptions.md", "prd.md"):
+        (spec / name).write_text(f"# {name}\n")
+    with session_scope() as s:
+        nodes = {n.key: n for n in s.scalars(select(Node).where(Node.run_id == run_id))}
+        for key in ("t01.clarify", "t02.brd", "t03.stories", "t04.ux"):
+            n = nodes[key]
+            n.status = "passed"
+            n.params = {**(n.params or {}), "evidence": evidence.record(product, n.owns or [],
+                                                                        (n.params or {}).get("reads") or [], None)}
+        gate = next(n for n in nodes.values() if n.handler == "gate" and "t04.ux" in _ancestors(nodes, n.key))
+        gate.params = {**(gate.params or {}), "fix_targets": ["t02.brd"], "max_loops": 3}
+        gate_key = gate.key
+    engine = RunManager()
+    note = engine._converge(run_id, gate_key, "BRD misses the delete flow")
+    assert note and "re-run only if a file they read changes" in note
+    with session_scope() as s:
+        st = {n.key: n.status for n in s.scalars(select(Node).where(Node.run_id == run_id))}
+    assert st["t02.brd"] == "pending" and st["t03.stories"] == "held" and st["t04.ux"] == "held"
+    assert st["t01.clarify"] == "passed" and st[gate_key] == "pending"
+    # the BRD fix changes brd.md (read by T03) but not prd.md / nfr.md (read by T04's inputs)
+    (spec / "brd.md").write_text("# brd.md\n\n## Delete a note\n")
+    with session_scope() as s:
+        s.scalar(select(Node).where(Node.run_id == run_id, Node.key == "t02.brd")).status = "passed"
+    engine._release_held(run_id, product)
+    with session_scope() as s:
+        st = {n.key: (n.status, (n.params or {}).get("feedback", "")) for n in
+              s.scalars(select(Node).where(Node.run_id == run_id))}
+    assert st["t03.stories"][0] == "pending" and "brd.md" in st["t03.stories"][1]
+    assert st["t04.ux"][0] == "held"  # waits for the stories re-run, then decides on its own inputs
+
+
+def _ancestors(nodes, key):
+    seen, todo = set(), list(nodes[key].depends_on or [])
+    while todo:
+        k = todo.pop()
+        if k not in seen and k in nodes:
+            seen.add(k)
+            todo += nodes[k].depends_on or []
+    return seen

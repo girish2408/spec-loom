@@ -255,6 +255,7 @@ class RunManager:
                     return
                 nodes = self._nodes(run_id)
                 self._apply_approvals(run_id, nodes)
+                self._release_held(run_id, ctx["product_dir"])
                 nodes = self._nodes(run_id)
                 self._propagate_skips(run_id, nodes)
                 status = {n.key: n.status for n in nodes}
@@ -560,12 +561,22 @@ class RunManager:
             reset.add(origin_key)
             source = f"reviewer {who} requested changes" if who else f"gate '{origin.title}' failed"
             feedback = f"Loop {loop_no}/{limit} — {source}:\n{failure[:3000]}"
+            held = 0
             for key in reset:
                 node = nodes[key]
+                p = dict(node.params or {})
+                inputs = ((p.get("evidence") or {}).get("inputs")) or {}
+                if (key not in targets and key != origin_key and node.handler == "agent" and node.status == "passed"
+                        and inputs):
+                    # Held, not reset: once the fixed tasks finish, it re-runs only if a file it reads changed.
+                    p["held_for"] = sorted(set(p.get("held_for") or []) | set(targets))
+                    node.params = p
+                    node.status = "held"
+                    held += 1
+                    continue
                 node.status = "pending"
                 node.attempts = 0
                 node.finished_at = None
-                p = dict(node.params or {})
                 if key in targets:
                     p["feedback"] = feedback
                     node.summary = f"Sent back by {'review' if who else 'fix'} loop {loop_no}/{limit}"
@@ -576,7 +587,48 @@ class RunManager:
             origin.summary = f"{'Changes requested' if who else 'Fix loop'} {loop_no}/{limit}: {failure[:500]}"
         kind = "Review loop" if who else "Fix loop"
         return (f"{kind} {loop_no}/{limit}: sending {'the reviewer comments' if who else 'the failure'} back to "
-                f"{len(targets)} task(s) ({', '.join(sorted(targets)[:6])}); {len(reset)} task(s) will re-run")
+                f"{len(targets)} task(s) ({', '.join(sorted(targets)[:6])}); {len(reset) - held} task(s) will re-run, "
+                f"{held} finished task(s) re-run only if a file they read changes")
+
+    def _release_held(self, run_id: int, product_dir: Path) -> None:
+        """Decide held tasks once what they wait for has finished: inputs changed → re-run, otherwise keep."""
+        from .. import evidence
+
+        notes: list[tuple[str, str, str]] = []
+        with session_scope() as s:
+            nodes = {n.key: n for n in s.scalars(select(Node).where(Node.run_id == run_id))}
+            held = sorted((n for n in nodes.values() if n.status == "held"), key=lambda n: (n.wave, n.key))
+            if not held:
+                return
+            children: dict[str, list[str]] = {}
+            for node in nodes.values():
+                for dep in node.depends_on or []:
+                    children.setdefault(dep, []).append(node.key)
+            for node in held:
+                wait = [k for k in (node.params or {}).get("held_for") or [] if k in nodes]
+                if any(nodes[k].status not in TERMINAL for k in wait):
+                    continue
+                p = dict(node.params or {})
+                p.pop("held_for", None)
+                changed = evidence.drift(product_dir, ((p.get("evidence") or {}).get("inputs")) or {})
+                if changed:
+                    node.status, node.attempts, node.finished_at = "pending", 0, None
+                    p["feedback"] = ("Files this task reads changed in a fix loop: " + ", ".join(changed[:10])
+                                     + ". Update your output to match them; keep everything that is still right.")
+                    frontier = list(children.get(node.key, []))
+                    while frontier:  # held descendants now also wait for this re-run
+                        d = nodes[frontier.pop()]
+                        if d.status == "held":
+                            d.params = {**(d.params or {}),
+                                        "held_for": sorted(set((d.params or {}).get("held_for") or []) | {node.key})}
+                        frontier += children.get(d.key, [])
+                    notes.append((node.key, "info", f"Inputs changed ({', '.join(changed[:5])}): re-running"))
+                else:
+                    node.status = "passed"
+                    notes.append((node.key, "info", "Inputs unchanged after the fix loop: result kept (no re-run)"))
+                node.params = p
+        for key, level, message in notes:
+            emit_event(run_id, message, level, key)
 
     def _fail_or_retry(self, run_id: int, key: str, summary: str) -> None:
         with session_scope() as s:

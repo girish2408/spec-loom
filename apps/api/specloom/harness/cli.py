@@ -51,7 +51,13 @@ class ClaudeCodeHarness:
         return signin.first_ready(self.id)
 
     def _model(self, tier: str) -> str | None:
-        return os.environ.get(f"CLAUDE_MODEL_{tier.upper()}") or os.environ.get("CLAUDE_MODEL")
+        """Tier → model. Without settings the tiers still route (Opus for architecture/threat model, Sonnet for
+        building, Haiku for docs) instead of running every task on the CLI's default, usually the priciest model.
+        SPECLOOM_CLAUDE_TIERS=off uses the CLI default for everything."""
+        chosen = os.environ.get(f"CLAUDE_MODEL_{tier.upper()}") or os.environ.get("CLAUDE_MODEL")
+        if chosen or os.environ.get("SPECLOOM_CLAUDE_TIERS") == "off":
+            return chosen
+        return CLAUDE_TIER_DEFAULTS.get(tier)
 
     async def run(self, task: TaskEnvelope, workdir: Path, emit: Emit) -> TaskResult:
         sandbox = get_sandbox()
@@ -163,6 +169,9 @@ class CodexHarness:
                     + tout * float(os.environ.get("CODEX_PRICE_OUT_PER_MTOK", "0"))) / 1e6
         summary = state["text"] or (out[-1500:] if code else f"exit code {code}")
         return TaskResult(ok=code == 0, summary=summary[:4000], cost_usd=cost)
+
+
+CLAUDE_TIER_DEFAULTS = {"frontier": "opus", "standard": "sonnet", "cheap": "haiku"}  # Claude Code model aliases
 
 
 class _PromptCliHarness:

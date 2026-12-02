@@ -20,9 +20,10 @@ const TERMINAL = new Set(["passed", "failed", "cancelled"]);
 
 function Badge({ status }: { status: string }) {
   return (
-    <span className={`badge ${status}`}>
+    <span className={`badge ${status === "held" ? "waiting" : status}`}
+      title={status === "held" ? "Finished earlier; re-runs only if a file it reads changes in the current fix loop" : undefined}>
       {(status === "running" || status === "waiting") && <span className="dot" />}
-      {status}
+      {status === "held" ? "on hold" : status}
     </span>
   );
 }

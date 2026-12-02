@@ -249,3 +249,17 @@ def test_specloom_signin_gives_a_working_link_after_the_setup_token_is_used(isol
         assert second != first and url.startswith("http://localhost:8000/signin#token=slt_")
         assert client.get("/auth/me", headers={"Authorization": f"Bearer {second}"}).json()["roles"] == ["admin"]
         assert client.get("/auth/me", headers={"Authorization": f"Bearer {first}"}).status_code == 401
+
+
+def test_claude_tiers_route_to_models_by_default(monkeypatch):
+    from specloom.harness.cli import ClaudeCodeHarness
+
+    for k in ("CLAUDE_MODEL", "CLAUDE_MODEL_FRONTIER", "CLAUDE_MODEL_STANDARD", "CLAUDE_MODEL_CHEAP",
+              "SPECLOOM_CLAUDE_TIERS"):
+        monkeypatch.delenv(k, raising=False)
+    h = ClaudeCodeHarness()
+    assert (h._model("frontier"), h._model("standard"), h._model("cheap")) == ("opus", "sonnet", "haiku")
+    monkeypatch.setenv("CLAUDE_MODEL_STANDARD", "claude-sonnet-4-5")
+    assert h._model("standard") == "claude-sonnet-4-5"
+    monkeypatch.setenv("SPECLOOM_CLAUDE_TIERS", "off")
+    assert h._model("cheap") is None
