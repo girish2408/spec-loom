@@ -6,6 +6,9 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 ### Fixed
+- `specloom signin` (and `specloom start`) always print a working sign-in link: after the single-use setup token is
+  spent they create a fresh admin token on this computer (older local sign-in tokens are revoked). Before, a new
+  browser tab after a restart left a single-user install with no way back in.
 - Agents that print a very long output line (a whole document in one tool call, e.g. the UX spec or threat model)
   no longer crash the task with "Separator is not found, and chunk exceed the limit".
 - Run page: a failed run says which task failed and why (its result and last errors) at the top, and clicking a

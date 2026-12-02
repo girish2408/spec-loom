@@ -223,3 +223,29 @@ def test_sandbox_reads_huge_single_line_output(tmp_path, monkeypatch):
     assert code == 0
     assert seen == [3_000_000, 5, 4]
     assert "after" in out and "tail" in out and "[truncated]" in out
+
+
+def test_specloom_signin_gives_a_working_link_after_the_setup_token_is_used(isolated_env, tmp_path, monkeypatch):
+    """Reported while testing: after reinstalling, the tab's token was gone and the setup link was already spent."""
+    from fastapi.testclient import TestClient
+
+    from specloom import cli
+    from specloom.main import app
+
+    monkeypatch.setenv("SPECLOOM_AUTH", "token")
+    monkeypatch.setenv("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "slt_setup_" + "x" * 30)
+    monkeypatch.setattr(cli, "apply_config", lambda home: {})
+    monkeypatch.setattr(cli, "read_config", lambda home: {"SPECLOOM_BOOTSTRAP_ADMIN_TOKEN": "slt_setup_" + "x" * 30})
+    with TestClient(app) as client:
+        assert cli.local_admin_token(tmp_path) is None  # setup token unused: the link carries it
+        assert "slt_setup_" in cli.signin_url("127.0.0.1", 8000, tmp_path)
+        r = client.post("/auth/bootstrap", headers={"Authorization": "Bearer slt_setup_" + "x" * 30},
+                        json={"subject": "admin"})
+        assert r.status_code in (200, 201), r.text
+        first = cli.local_admin_token(tmp_path)
+        assert first and client.get("/auth/me", headers={"Authorization": f"Bearer {first}"}).status_code == 200
+        url = cli.signin_url("127.0.0.1", 8000, tmp_path)
+        second = url.split("#token=")[1]
+        assert second != first and url.startswith("http://localhost:8000/signin#token=slt_")
+        assert client.get("/auth/me", headers={"Authorization": f"Bearer {second}"}).json()["roles"] == ["admin"]
+        assert client.get("/auth/me", headers={"Authorization": f"Bearer {first}"}).status_code == 401

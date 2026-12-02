@@ -50,6 +50,10 @@ export default function SignIn() {
         Paste the personal access token your SpecLoom admin gave you. It starts with <code>slt_</code> and is kept only
         for this browser tab. If your company uses single sign-on, open SpecLoom through the SSO address instead.
       </p>
+      <p className="muted small">
+        <b>Running SpecLoom on your own computer?</b> Run <code>specloom signin</code> in a terminal and open the link
+        it prints — it signs you in as the admin.
+      </p>
       {error && <div className="alert alert-err">{error}</div>}
       {sso && (
         <>

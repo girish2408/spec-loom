@@ -140,10 +140,46 @@ def cmd_sandbox_build(args: argparse.Namespace) -> int:
     return subprocess.call(build)  # noqa: S603
 
 
+LOCAL_SIGNIN = "Local sign-in (specloom signin)"
+
+
 def signin_url(host: str, port: int, home: Path) -> str:
-    token = read_config(home).get("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "")
+    """A link that signs this computer's owner in. The setup token works once; after that a fresh personal admin
+    token is created here (whoever can run this command already owns ~/.specloom: its database and keys)."""
     shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104  # nosec B104 - comparison, not a bind
+    token = read_config(home).get("SPECLOOM_BOOTSTRAP_ADMIN_TOKEN", "")
+    try:
+        token = local_admin_token(home) or token
+    except Exception as exc:  # noqa: BLE001 - a link is still useful when the database is not ready yet
+        print(f"(could not create a personal sign-in token: {exc})", file=sys.stderr)
     return f"http://{shown}:{port}/signin#token={token}" if token else f"http://{shown}:{port}/"
+
+
+def local_admin_token(home: Path, subject: str = "admin") -> str | None:
+    """None while the single-use setup token is still unused; otherwise a new admin token (older local sign-in
+    tokens for the same person are revoked, so only the newest link works)."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from . import audit
+    from .auth import bootstrap_consumed, hash_token, new_token
+    from .db import init_engine, session_scope
+    from .models import ApiToken
+
+    apply_config(home)
+    init_engine()
+    if not bootstrap_consumed():
+        return None
+    token = new_token()
+    with session_scope() as s:
+        for old in s.scalars(select(ApiToken).where(ApiToken.name == LOCAL_SIGNIN, ApiToken.subject == subject,
+                                                     ApiToken.revoked_at.is_(None))):
+            old.revoked_at = datetime.now(UTC)
+        s.add(ApiToken(name=LOCAL_SIGNIN, subject=subject, roles=["admin"], tenant="default",
+                       token_hash=hash_token(token), created_by="specloom-cli"))
+    audit.record("specloom-cli", "token.local_signin", f"subject:{subject}", {})
+    return token
 
 
 def cmd_start(args: argparse.Namespace) -> int:
