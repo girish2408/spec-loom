@@ -525,6 +525,37 @@ def run_action(run_id: int, body: RunAction, who: Principal = Depends(run_reques
     return {"ok": True, "queued": True}
 
 
+class BudgetChange(BaseModel):
+    budget_usd: float = Field(gt=0, le=100_000)
+    reason: str = Field(default="", max_length=500)
+
+
+@app.post("/runs/{run_id}/budget")
+def change_budget(run_id: int, body: BudgetChange, who: Principal = Depends(run_requester)) -> dict:
+    """Raise (or lower) a run's AI budget. Recorded as a ledger Decision; never below what is already spent."""
+    from . import governance
+    from .models import Run as RunModel
+
+    with session_scope() as s:
+        run = s.get(RunModel, run_id)
+        project = s.get(Project, run.project_id) if run else None
+        if run is None or project is None or not who.can_see(project.tenant):
+            raise HTTPException(404, "Run not found")
+        spent = float(run.spent_usd or 0)
+        if body.budget_usd < spent:
+            raise HTTPException(422, f"The budget cannot be lower than what is already spent (${spent:.2f})")
+        old = float(run.budget_usd)
+        run.budget_usd = round(body.budget_usd, 2)
+        product = project.workspace_path
+    reason = body.reason.strip() or "not given"
+    governance.append(Path(product), "decision", f"Run {run_id} budget ${old:.2f} → ${body.budget_usd:.2f}",
+                      status="accepted", actor=who.subject, run_id=run_id,
+                      detail={"from": old, "to": body.budget_usd, "spent": spent, "reason": reason})
+    audit.record(who.subject, "run.budget", f"run:{run_id}", {"from": old, "to": body.budget_usd, "reason": reason})
+    return {"ok": True, "budget_usd": round(body.budget_usd, 2), "spent_usd": spent,
+            "note": "Press Resume to retry tasks that stopped on the budget."}
+
+
 class NodeAction(BaseModel):
     action: Literal["start", "skip", "defer", "resolve", "confirm", "reopen"]
     reason: str = Field(default="", max_length=2000)

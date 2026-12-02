@@ -5,6 +5,9 @@ All notable changes to SpecLoom. Format: [Keep a Changelog](https://keepachangel
 [docs/framework-changelog.md](docs/framework-changelog.md).
 
 ## [Unreleased]
+### Added
+- Change a run's AI budget: **Change** under Spend on the run page (or `POST /runs/{id}/budget`); never below what is
+  spent, recorded with who, from, to and why in the ledger and the audit log. A run stopped on the budget says so.
 ### Fixed
 - `specloom signin` (and `specloom start`) always print a working sign-in link: after the single-use setup token is
   spent they create a fresh admin token on this computer (older local sign-in tokens are revoked). Before, a new

@@ -149,3 +149,20 @@ def test_spec_edit_path_cannot_escape(tmp_path):
     for bad in ("docs/spec/../x.md", "docs/spec//x", "docs/spec/link/x.md", "docs/spec/.hidden/../x", "/etc/passwd"):
         with pytest.raises(PermissionError):
             delivery._spec_target(tmp_path, bad)
+
+
+def test_budget_can_be_raised_and_is_recorded(isolated_env):
+    with TestClient(app) as client:
+        created = client.post("/projects", json={**NEW, "budget_usd": 20}).json()
+        run_id, product = created["run_id"], created["workspace_path"]
+        from specloom.db import session_scope
+        from specloom.models import Run
+
+        with session_scope() as s:
+            s.get(Run, run_id).spent_usd = 19.5
+        assert client.post(f"/runs/{run_id}/budget", json={"budget_usd": 10}).status_code == 422
+        r = client.post(f"/runs/{run_id}/budget", json={"budget_usd": 60, "reason": "UX and threat model need more"})
+        assert r.status_code == 200 and r.json()["budget_usd"] == 60
+        assert client.get(f"/runs/{run_id}").json()["run"]["budget_usd"] == 60
+        entries = [e for e in governance.entries(product) if "budget" in e["title"]]
+        assert entries and entries[-1]["detail"]["reason"] == "UX and threat model need more"

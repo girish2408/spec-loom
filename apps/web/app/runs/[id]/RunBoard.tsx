@@ -33,8 +33,10 @@ function Guidance({ detail, events, onShow }: { detail: RunDetail; events: LogEv
   if (failed.length > 0 && (s === "failed" || s === "paused" || s === "interrupted")) {
     return (
       <div className="alert alert-err" role="alert">
-        <b>{failed.length === 1 ? "This task failed" : `${failed.length} tasks failed`}.</b> Fix the cause below, then press{" "}
-        <b>Resume</b> (work that passed is kept).
+        <b>{failed.length === 1 ? "This task failed" : `${failed.length} tasks failed`}.</b>{" "}
+        {failed.some((n) => (n.summary || "").startsWith("Budget governor"))
+          ? <>The run reached its AI budget. Use <b>Change</b> under Spend to raise it, then press <b>Resume</b> (work that passed is kept).</>
+          : <>Fix the cause below, then press <b>Resume</b> (work that passed is kept).</>}
         {failed.slice(0, 3).map((n) => {
           const errs = events.filter((e) => e.node_key === n.key && (e.level === "error" || e.level === "warn")).slice(-6);
           return (
@@ -82,6 +84,9 @@ export default function RunBoard() {
   const [draft, setDraft] = useState<string | null>(null);
   const [editNote, setEditNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [budgetOpen, setBudgetOpen] = useState(false);
+  const [newBudget, setNewBudget] = useState("");
+  const [budgetReason, setBudgetReason] = useState("");
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
@@ -167,6 +172,20 @@ export default function RunBoard() {
     URL.revokeObjectURL(url);
   }
 
+
+  async function saveBudget() {
+    setBusy(true);
+    try {
+      await api(`/runs/${id}/budget`, { method: "POST", body: JSON.stringify({ budget_usd: Number(newBudget), reason: budgetReason }) });
+      setBudgetOpen(false);
+      setBudgetReason("");
+      await load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function downloadSignoff() {
     const res = await fetch(`${API_URL}/runs/${id}/signoff.docx`, { headers: authHeaders() });
@@ -312,7 +331,22 @@ export default function RunBoard() {
         <div className="kpi">
           <div className="l">Spend</div>
           <div className="v">{money(run.spent_usd)}{run.cost_estimated && <span className="badge waiting" title="A harness did not report usage; tier estimates were charged" style={{ marginLeft: 6 }}>est.</span>}</div>
-          <div className="small muted">of {money(run.budget_usd)} budget</div>
+          <div className="small muted">
+            of {money(run.budget_usd)} budget{" "}
+            <button className="btn" style={{ padding: "0.1rem 0.5rem", fontSize: "0.8rem" }}
+              onClick={() => { setNewBudget(String(Math.ceil(run.budget_usd * 2))); setBudgetOpen(!budgetOpen); }}>Change</button>
+          </div>
+          {budgetOpen && (
+            <div className="stack" style={{ marginTop: "0.4rem", gap: "0.3rem" }}>
+              <input type="number" min={Math.ceil(run.spent_usd)} step={5} value={newBudget}
+                onChange={(e) => setNewBudget(e.target.value)} aria-label="New budget in US dollars" />
+              <input type="text" value={budgetReason} onChange={(e) => setBudgetReason(e.target.value)}
+                placeholder="Why (recorded in the ledger)" aria-label="Reason" />
+              <button className="btn btn-primary" disabled={busy || !(Number(newBudget) > 0)} onClick={saveBudget}>
+                Save budget
+              </button>
+            </div>
+          )}
         </div>
         <div className="kpi">
           <div className="l">Started</div>
